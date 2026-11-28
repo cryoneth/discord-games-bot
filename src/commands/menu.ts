@@ -93,7 +93,8 @@ function rulesText(): string {
     '• Everyone can start and join any game, and write quizzes in Quiz Arena.',
     '• Only the person who started a game (or a server manager) can stop it.',
     '• Only server managers can delete quizzes or the server’s data.',
-    '• Moderators organise chess tournaments (`/tournament`) and can stop or decide any game.',
+    '• Moderators organise chess tournaments (`/tournament`) and plan events for any game (`/event`). Anyone can sign up ahead of time and gets pinged when it starts.',
+    '• Moderators can stop or decide any game.',
     '• `/privacy` lets you see or delete your own records.',
   ].join('\n');
 }

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { applyResult, pairUp, rankEntries } from '../src/activity/chess/arena.js';
+import { applyResult, pairUp, rankEntries, rematchWaitMs } from '../src/activity/chess/arena.js';
 import { ChessGame } from '../src/activity/chess/game.js';
 import { ChessService, type ChessListener, type TourneyEvent } from '../src/activity/chess/service.js';
 import { ChessRoom } from '../src/activity/games/chess.js';
@@ -176,20 +176,29 @@ test('arena: scoring with streaks, berserk and early draws', () => {
 
 test('arena: pairing by score, avoiding instant rematches, fair colours', () => {
   const rnd = () => 0.3;
-  const pairs = pairUp(
-    [
-      { id: 'a', score: 10, lastOpp: 'b', colorBalance: 1 },
-      { id: 'b', score: 9, lastOpp: 'a', colorBalance: -1 },
-      { id: 'c', score: 8, lastOpp: null, colorBalance: 0 },
-      { id: 'd', score: 1, lastOpp: null, colorBalance: 0 },
-    ],
-    rnd,
-  );
+  const w = (id: string, score: number, recent: string[], colorBalance = 0, waitedMs = 0) => ({ id, score, recent, colorBalance, waitedMs });
+  const pairs = pairUp([w('a', 10, ['b'], 1), w('b', 9, ['a'], -1), w('c', 8, []), w('d', 1, [])], { rnd, rematchWaitMs: 60_000, busy: 0 });
   assert.equal(pairs.length, 2);
   assert.deepEqual(pairs[0], ['c', 'a'], 'a avoids b; c has played white less');
   assert.deepEqual(new Set(pairs[1]), new Set(['b', 'd']));
-  // Only two people waiting: they may play again.
-  assert.equal(pairUp([{ id: 'a', score: 0, lastOpp: 'b', colorBalance: 0 }, { id: 'b', score: 0, lastOpp: 'a', colorBalance: 0 }]).length, 1);
+  // The two players of a game that just ended, while others are still playing: hold them apart.
+  const justEnded = [w('a', 2, ['b']), w('b', 0, ['a'])];
+  assert.equal(pairUp(justEnded, { rnd, rematchWaitMs: 60_000, busy: 2 }).length, 0, 'wait for someone new');
+  assert.equal(pairUp(justEnded.map((x) => ({ ...x, waitedMs: 60_000 })), { rnd, rematchWaitMs: 60_000, busy: 2 }).length, 1, 'held long enough: rematch');
+  assert.equal(pairUp(justEnded, { rnd, rematchWaitMs: 60_000, busy: 0 }).length, 1, 'nobody else left: rematch');
+  // Prefer someone you've played less, even if further away in rank.
+  const spread = pairUp([w('a', 4, ['x', 'b', 'b']), w('b', 4, ['y', 'a', 'a']), w('c', 0, []), w('d', 0, [])], { rnd, rematchWaitMs: 60_000, busy: 0 });
+  assert.ok(!spread.some((p) => p.includes('a') && p.includes('b')), 'a and b already met twice');
+  // Odd count: whoever has waited longest gets the game.
+  const odd = pairUp([w('a', 0, [], 0, 0), w('b', 0, [], 0, 90_000), w('c', 0, [], 0, 80_000)], { rnd, rematchWaitMs: 60_000, busy: 0 });
+  assert.deepEqual(new Set(odd[0]), new Set(['b', 'c']));
+  // A big field still pairs everyone.
+  const big = Array.from({ length: 50 }, (_, i) => w(`p${i}`, 50 - i, i % 2 ? [`p${i - 1}`] : [`p${i + 1}`]));
+  const bigPairs = pairUp(big, { rnd, rematchWaitMs: 60_000, busy: 4 });
+  assert.equal(bigPairs.length, 25);
+  assert.ok(!bigPairs.some(([x, y]) => big.find((b) => b.id === x)!.recent[0] === y), 'no instant rematch in a big field');
+  assert.equal(rematchWaitMs(60_000, 0), 120_000);
+  assert.equal(rematchWaitMs(900_000, 10_000), 600_000);
   const ranked = rankEntries([
     { id: 'x', score: 4, wins: 2, games: 3, joinedAt: 1, draws: 0, losses: 0, streak: 0, sheet: [] },
     { id: 'y', score: 4, wins: 2, games: 2, joinedAt: 2, draws: 0, losses: 0, streak: 0, sheet: [] },
@@ -324,6 +333,48 @@ test('tournament: standings survive a restart; kick and remove', () => {
   assert.equal(store.chess().getTourney(row.id), null);
   assert.equal(second.events.at(-1)!.kind, 'cancelled');
   second.svc.dispose();
+  done();
+});
+
+test('tournament: players rotate opponents instead of replaying the same one', () => {
+  // Regression: games end in pairs, so both players of a finished game were the
+  // only ones waiting and were paired again, all tournament long.
+  const { store, done } = tempStore();
+  const clock = fakeClock();
+  const { svc } = service(store, clock);
+  const ids = ['A', 'B', 'C', 'D'];
+  svc.attach(listener('guild', ids));
+  const res = svc.create('guild', '', 'MOD', { name: 'R', startsAt: clock.now(), durationMin: 60, tc: '3+2', maxPlayers: 10 });
+  assert.ok('row' in res);
+  for (const u of ids) svc.join('guild', res.row.id, u);
+  svc.tick();
+  const met = new Map<string, number>();
+  let last = new Map<string, string>();
+  for (let round = 0; round < 6; round++) {
+    const games = svc.liveGames('guild');
+    for (const g of games) {
+      const key = [g.white.id, g.black.id].sort().join('');
+      met.set(key, (met.get(key) ?? 0) + 1);
+      assert.notEqual(last.get(g.white.id), g.black.id, `round ${round}: ${key} played twice in a row`);
+    }
+    last = new Map(games.flatMap((g) => [[g.white.id, g.black.id], [g.black.id, g.white.id]] as [string, string][]));
+    // The games finish a minute apart; the first pair waits for the second.
+    for (const g of games) {
+      assert.equal(g.move(g.white.id, 'e2e4'), null);
+      assert.equal(g.move(g.black.id, 'e7e5'), null);
+    }
+    for (const [i, g] of games.entries()) {
+      if (i > 0) clock.advance(55_000);
+      g.resign(g.black.id);
+      clock.advance(5000);
+      svc.tick();
+      if (i === 0) assert.equal(svc.views('guild', g.white.id)[0]!.waitingForGame, true, 'told why they wait');
+    }
+  }
+  assert.equal(met.size, 6, 'everyone met everyone');
+  assert.ok([...met.values()].every((n) => n === 2), 'evenly: twice each in six rounds');
+  assert.equal(svc.views('guild', 'A')[0]!.waitingForGame, false);
+  svc.dispose();
   done();
 });
 

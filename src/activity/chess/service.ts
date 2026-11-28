@@ -10,11 +10,13 @@ import {
   type TimeControl,
   type TourneySettings,
   type TourneyView,
+  parseTc,
 } from '../../shared/chess.js';
 import type { ChessRepo, EntryRow, GameResult, TourneyRow } from '../../store.js';
+import { audit } from '../../util/audit.js';
 import { log } from '../../util/log.js';
 import { takePairSlot } from '../../util/pairlimit.js';
-import { applyResult, pairUp, rankEntries, type EntryStats } from './arena.js';
+import { applyResult, pairUp, rankEntries, rematchWaitMs, type EntryStats } from './arena.js';
 import { ChessGame, type ChessPlayer } from './game.js';
 
 /** A chess screen in one Activity instance. The service tells it what changed. */
@@ -28,7 +30,8 @@ export interface ChessListener {
 }
 
 export type TourneyEvent =
-  | { kind: 'created' | 'started' | 'cancelled'; row: TourneyRow; players: number }
+  | { kind: 'created' | 'changed'; row: TourneyRow; players: number }
+  | { kind: 'started' | 'cancelled'; row: TourneyRow; players: number; ids: string[] }
   | { kind: 'finished'; row: TourneyRow; ranking: { id: string; score: number; wins: number; games: number }[] };
 
 export interface ChessDeps {
@@ -43,6 +46,8 @@ export interface ChessDeps {
   /** Tests turn timers off and call `tick()` themselves. */
   timers?: boolean;
   rnd?: () => number;
+  /** Overrides how long just-finished opponents are held apart (simulations). */
+  rematchHoldMs?: (tc: TimeControl) => number;
 }
 
 interface Entry extends EntryStats {
@@ -51,7 +56,12 @@ interface Entry extends EntryStats {
   banned: boolean;
   joinedAt: number;
   paused: boolean;
-  lastOpp: string | null;
+  /** Opponents in this tournament, most recent first (memory only). */
+  recent: string[];
+  /** When they became free to be paired, or null while they can't be. */
+  waitingSince: number | null;
+  /** Waiting, unpaired, until a game in progress finishes. */
+  heldForGame: boolean;
   gameId: string | null;
   /** Not paired again before this (a short break to see the result). */
   readyAt: number;
@@ -199,6 +209,7 @@ export class ChessService {
     if (this.liveGameOf(scope, white.id) || this.liveGameOf(scope, black.id)) return 'One of you is already playing a game.';
     const game = this.newGame(scope, white, black, tc, null, (g) => this.casualEnded(scope, g));
     this.casual.set(game.id, { game, owner, scope });
+    audit('chess.game.start', { guildId: scope, gameId: game.id, white: white.id, black: black.id, tc });
     this.lobbiesChanged(scope);
     return game;
   }
@@ -207,6 +218,7 @@ export class ChessService {
   decide(scope: string, gameId: string, verdict: ModVerdict): boolean {
     const g = this.findGame(scope, gameId);
     if (!g || g.over) return false;
+    audit('chess.game.decide', { guildId: scope, gameId, verdict, white: g.white.id, black: g.black.id });
     g.decide(verdict);
     return true;
   }
@@ -262,6 +274,7 @@ export class ChessService {
     const entry = this.casual.get(g.id);
     this.casual.delete(g.id);
     entry?.owner.lobbyChanged();
+    audit('chess.game.end', { guildId: scope, gameId: g.id, white: g.white.id, black: g.black.id, result: g.result, reason: g.reason, plies: g.plies });
     if (g.result === '*' || scope === 'local') return;
     const players: [string, string] = [g.white.id, g.black.id];
     if (!takePairSlot(scope, 'chess', players, this.now())) return;
@@ -346,7 +359,7 @@ export class ChessService {
     Object.assign(a.row, next);
     if (running && a.ending && endsAt(a.row) > this.now()) a.ending = false;
     this.deps.repo.updateTourney(id, next);
-    this.lobbiesChanged(scope);
+    this.changed(a);
     return null;
   }
 
@@ -358,7 +371,7 @@ export class ChessService {
     for (const g of [...a.games.values()]) g.decide('abort');
     this.arenas.delete(id);
     this.deps.repo.deleteTourney(id);
-    if (a.row.status !== 'finished') this.announce({ kind: 'cancelled', row: a.row, players: this.activeEntries(a).length });
+    if (a.row.status !== 'finished') this.announce({ kind: 'cancelled', row: a.row, players: this.activeEntries(a).length, ids: this.activeEntries(a).map((e) => e.id) });
     this.lobbiesChanged(scope);
     return a.row.name;
   }
@@ -384,8 +397,9 @@ export class ChessService {
     }
     e.banned = true;
     e.paused = true;
+    audit('chess.tourney.kick', { guildId: scope, tourneyId: id, targetId: userId });
     this.save(a, e);
-    this.lobbiesChanged(scope);
+    this.changed(a);
     return null;
   }
 
@@ -400,7 +414,8 @@ export class ChessService {
     if (e) {
       if (!e.paused) return "You've already joined.";
       e.paused = false;
-      this.lobbiesChanged(scope);
+      audit('chess.tourney.rejoin', { guildId: scope, userId, tourneyId: id });
+      this.changed(a);
       return null;
     }
     if (this.activeEntries(a).length >= a.row.max_players) return `It's full (${a.row.max_players} players).`;
@@ -417,13 +432,16 @@ export class ChessService {
       banned: false,
       joinedAt: this.now(),
       paused: false,
-      lastOpp: null,
+      recent: [],
+      waitingSince: null,
+      heldForGame: false,
       gameId: null,
       readyAt: 0,
     };
     a.entries.set(userId, entry);
+    audit('chess.tourney.join', { guildId: scope, userId, tourneyId: id, players: this.activeEntries(a).length });
     this.save(a, entry);
-    this.lobbiesChanged(scope);
+    this.changed(a);
     return null;
   }
 
@@ -436,13 +454,15 @@ export class ChessService {
       a.entries.delete(userId);
       this.deps.repo.deleteEntry(id, userId);
     } else e.paused = true;
-    this.lobbiesChanged(scope);
+    audit('chess.tourney.leave', { guildId: scope, userId, tourneyId: id, running: a.row.status === 'running' });
+    this.changed(a);
     return null;
   }
 
   pause(scope: string, id: string, userId: string, paused: boolean): void {
     const e = this.arena(scope, id)?.entries.get(userId);
     if (!e || e.banned) return;
+    if (e.paused !== paused) audit(paused ? 'chess.tourney.pause' : 'chess.tourney.resume', { guildId: scope, userId, tourneyId: id });
     e.paused = paused;
     this.lobbiesChanged(scope);
   }
@@ -485,6 +505,7 @@ export class ChessService {
           })),
           joined: Boolean(me && !me.banned),
           paused: me?.paused ?? false,
+          waitingForGame: me?.heldForGame ?? false,
           boards,
         };
       });
@@ -500,7 +521,8 @@ export class ChessService {
         row.status = 'running';
         row.updated_at = now;
         this.deps.repo.updateTourney(row.id, { status: 'running', updated_at: now });
-        this.announce({ kind: 'started', row, players: this.activeEntries(a).length });
+        const entrants = this.activeEntries(a);
+        this.announce({ kind: 'started', row, players: entrants.length, ids: entrants.map((e) => e.id) });
         this.lobbiesChanged(row.scope);
       }
       if (row.status === 'running') {
@@ -527,23 +549,58 @@ export class ChessService {
 
   private pair(a: Arena, now: number): void {
     const scope = a.row.scope;
-    const waiting = [...a.entries.values()].filter(
-      (e) => !e.banned && !e.paused && !e.gameId && e.readyAt <= now && this.online(scope, e.id) && !this.liveGameOf(scope, e.id),
+    const active = new Set([...a.entries.values()].filter((e) => !e.banned && !e.paused && this.online(scope, e.id)));
+    const waiting: Entry[] = [];
+    let busy = 0;
+    for (const e of a.entries.values()) {
+      const free = active.has(e) && !e.gameId && e.readyAt <= now && !this.liveGameOf(scope, e.id);
+      if (!free) {
+        e.waitingSince = null;
+        // Mid-game or on the short break after one: about to be free.
+        if (active.has(e) && (e.gameId || e.readyAt > now)) busy++;
+        continue;
+      }
+      e.waitingSince ??= now;
+      waiting.push(e);
+    }
+    const { baseMs, incMs } = parseTc(a.row.tc);
+    const pairs = pairUp(
+      waiting.map((e) => ({ id: e.id, score: e.score, colorBalance: e.colorBalance, recent: e.recent, waitedMs: now - (e.waitingSince ?? now) })),
+      { rnd: this.deps.rnd, rematchWaitMs: this.deps.rematchHoldMs?.(a.row.tc) ?? rematchWaitMs(baseMs, incMs), busy },
     );
-    if (waiting.length < 2) return;
-    for (const [w, b] of pairUp(waiting, this.deps.rnd)) {
+    const paired = new Set(pairs.flat());
+    let heldChanged = false;
+    for (const e of a.entries.values()) {
+      const held = waiting.includes(e) && !paired.has(e.id) && busy > 0;
+      if (held !== e.heldForGame) heldChanged = true;
+      e.heldForGame = held;
+    }
+    for (const [w, b] of pairs) {
       const ew = a.entries.get(w)!;
       const eb = a.entries.get(b)!;
       const game = this.newGame(scope, { id: w, name: this.nameOf(w) }, { id: b, name: this.nameOf(b) }, a.row.tc, a.row.id, (g) => this.tourneyGameEnded(a, g));
       a.games.set(game.id, game);
       ew.gameId = eb.gameId = game.id;
-      ew.lastOpp = b;
-      eb.lastOpp = w;
+      ew.recent.unshift(b);
+      eb.recent.unshift(w);
+      if (ew.recent.length > 40) ew.recent.length = 40;
+      if (eb.recent.length > 40) eb.recent.length = 40;
       ew.colorBalance++;
       eb.colorBalance--;
+      audit('chess.tourney.pair', {
+        guildId: scope,
+        tourneyId: a.row.id,
+        gameId: game.id,
+        white: w,
+        black: b,
+        rematch: eb.recent[1] === w,
+        timesMet: ew.recent.filter((x) => x === b).length,
+        waitedSec: { white: Math.round((now - (ew.waitingSince ?? now)) / 1000), black: Math.round((now - (eb.waitingSince ?? now)) / 1000) },
+      });
+      ew.waitingSince = eb.waitingSince = null;
       this.gameChanged(scope, game);
     }
-    this.lobbiesChanged(scope);
+    if (pairs.length || heldChanged) this.lobbiesChanged(scope);
   }
 
   private tourneyGameEnded(a: Arena, g: ChessGame): void {
@@ -572,6 +629,18 @@ export class ChessService {
       this.save(a, e);
     }
     if (g.result !== '*') g.points = points;
+    audit('chess.game.end', {
+      guildId: a.row.scope,
+      tourneyId: a.row.id,
+      gameId: g.id,
+      white: g.white.id,
+      black: g.black.id,
+      result: g.result,
+      reason: g.reason,
+      plies: g.plies,
+      points,
+      seconds: Math.round((now - g.createdAt) / 1000),
+    });
     this.lobbiesChanged(a.row.scope);
     if (a.ending && a.games.size === 0) this.finish(a);
   }
@@ -600,6 +669,28 @@ export class ChessService {
 
   private notifyUser(scope: string, userId: string, text: string): void {
     for (const l of this.listeners) if (l.scope === scope && l.has(userId)) l.notify(userId, text);
+  }
+
+  /** Servers with tournaments in memory (scheduled, running or recently finished). */
+  scopes(): string[] {
+    return [...new Set([...this.arenas.values()].map((a) => a.row.scope))];
+  }
+
+  /** Players signed up (not removed by a moderator), in the order they joined. */
+  entrants(scope: string, id: string): string[] {
+    const a = this.arena(scope, id);
+    return a ? this.activeEntries(a).sort((x, y) => x.joinedAt - y.joinedAt).map((e) => e.id) : [];
+  }
+
+  /** Whether the tournament is over or winding down (no more sign-ups). */
+  closed(scope: string, id: string): boolean {
+    const a = this.arena(scope, id);
+    return !a || a.row.status === 'finished' || a.ending;
+  }
+
+  private changed(a: Arena): void {
+    this.announce({ kind: 'changed', row: a.row, players: this.activeEntries(a).length });
+    this.lobbiesChanged(a.row.scope);
   }
 
   private announce(ev: TourneyEvent): void {
@@ -659,7 +750,9 @@ export class ChessService {
         banned: r.banned === 1,
         joinedAt: r.joined_at,
         paused: false,
-        lastOpp: null,
+        recent: [],
+        waitingSince: null,
+        heldForGame: false,
         gameId: null,
         readyAt: 0,
       });

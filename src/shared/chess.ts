@@ -219,6 +219,8 @@ export interface TourneyView {
   standings: StandingView[];
   joined: boolean;
   paused: boolean;
+  /** You're waiting for a game to finish to get a (new) opponent. */
+  waitingForGame?: boolean;
   /** Top boards being played right now. */
   boards: BoardSummary[];
 }

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { TimeControl, TourneyStatus } from './shared/chess.js';
 import { QUIZ_LIMITS, type Quiz, type QuizDraft, type QuizSummary } from './shared/quiz.js';
+import { audit } from './util/audit.js';
 
 export type GameId =
   | 'trivia'
@@ -101,6 +102,60 @@ export interface ChessRepo {
   deleteEntry(tourneyId: string, userId: string): void;
 }
 
+/** A scheduled game night anyone can sign up for. Only user IDs are stored. */
+export interface EventRow {
+  id: string;
+  scope: string;
+  /** Where it's announced and where reminders go. */
+  channel_id: string;
+  /** Voice channel to meet in (Activity games), or empty. */
+  voice_channel_id: string;
+  created_by: string;
+  /** A `/menu` game id, or `other`. */
+  game: string;
+  title: string;
+  note: string;
+  starts_at: number;
+  /** 0: no limit. */
+  max_players: number;
+  status: 'scheduled' | 'started' | 'cancelled';
+  created_at: number;
+  updated_at: number;
+}
+
+/** Event storage, as seen by the event service. */
+export interface EventRepo {
+  create(row: EventRow): void;
+  update(id: string, patch: Partial<Omit<EventRow, 'id' | 'scope'>>): void;
+  get(id: string): EventRow | null;
+  list(scope: string): EventRow[];
+  /** Scheduled events due at or before `t`, on every server. */
+  due(t: number): EventRow[];
+  /** Scheduled events on every server. */
+  scheduled(): EventRow[];
+  signups(eventId: string): string[];
+  addSignup(eventId: string, userId: string, at: number): void;
+  removeSignup(eventId: string, userId: string): boolean;
+}
+
+/** The announcement message of an event or tournament, with its sign-up buttons. */
+export interface PostRow {
+  kind: string;
+  ref_id: string;
+  channel_id: string;
+  /** Empty if posting failed. */
+  message_id: string;
+  posted_at: number;
+  reminded: number;
+}
+
+export interface PostRepo {
+  get(kind: string, refId: string): PostRow | null;
+  save(row: PostRow): void;
+  markReminded(kind: string, refId: string): void;
+  remove(kind: string, refId: string): void;
+}
+
 export type Period = 'day' | 'week' | 'month' | 'all';
 
 /** UTC day key, e.g. 2026-11-17. */
@@ -120,6 +175,9 @@ export function periodRange(period: Exclude<Period, 'all'>, now = Date.now()): {
   const sinceMonday = (d.getUTCDay() + 6) % 7;
   return { from: dayKey(Date.UTC(y, m, day - sinceMonday)), resetsAt: Date.UTC(y, m, day - sinceMonday + 7) };
 }
+
+/** Started or cancelled events (and their sign-ups) are deleted this long after. */
+export const EVENT_KEEP_MS = 2 * 86_400_000;
 
 /** A game only counts towards leaderboards with at least this many players (stops solo farming). */
 export const MIN_SCORED_PLAYERS = 2;
@@ -242,6 +300,39 @@ export class ScoreStore {
         PRIMARY KEY (tourney_id, user_id)
       );
       CREATE INDEX IF NOT EXISTS chess_entries_user ON chess_entries (user_id);
+      CREATE TABLE IF NOT EXISTS events (
+        id               TEXT    PRIMARY KEY,
+        scope            TEXT    NOT NULL,
+        channel_id       TEXT    NOT NULL DEFAULT '',
+        voice_channel_id TEXT    NOT NULL DEFAULT '',
+        created_by       TEXT    NOT NULL,
+        game             TEXT    NOT NULL,
+        title            TEXT    NOT NULL,
+        note             TEXT    NOT NULL DEFAULT '',
+        starts_at        INTEGER NOT NULL,
+        max_players      INTEGER NOT NULL DEFAULT 0,
+        status           TEXT    NOT NULL,
+        created_at       INTEGER NOT NULL,
+        updated_at       INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS events_scope ON events (scope);
+      CREATE INDEX IF NOT EXISTS events_status ON events (status, starts_at);
+      CREATE TABLE IF NOT EXISTS event_signups (
+        event_id  TEXT    NOT NULL,
+        user_id   TEXT    NOT NULL,
+        joined_at INTEGER NOT NULL,
+        PRIMARY KEY (event_id, user_id)
+      );
+      CREATE INDEX IF NOT EXISTS event_signups_user ON event_signups (user_id);
+      CREATE TABLE IF NOT EXISTS signup_posts (
+        kind       TEXT    NOT NULL,
+        ref_id     TEXT    NOT NULL,
+        channel_id TEXT    NOT NULL,
+        message_id TEXT    NOT NULL,
+        posted_at  INTEGER NOT NULL,
+        reminded   INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (kind, ref_id)
+      );
     `);
   }
 
@@ -253,9 +344,16 @@ export class ScoreStore {
     if (!guildId) return false;
     const seen = new Set<string>();
     results = results.filter((r) => !seen.has(r.userId) && seen.add(r.userId));
+    const optedOut = this.db.prepare('SELECT 1 FROM opt_out WHERE user_id = ?');
+    // Opted-out players are left out of the audit log too.
+    audit('game.result', {
+      guildId,
+      game,
+      counted: results.length >= MIN_SCORED_PLAYERS,
+      results: results.filter((r) => !optedOut.get(r.userId)).map((r) => ({ userId: r.userId, points: Math.max(0, Math.round(r.points)), won: r.won })),
+    });
     if (results.length < MIN_SCORED_PLAYERS) return false;
     const day = dayKey(now);
-    const optedOut = this.db.prepare('SELECT 1 FROM opt_out WHERE user_id = ?');
     const upsert = this.db.prepare(`
       INSERT INTO scores (guild_id, user_id, game, points, wins, games_played, updated_at)
       VALUES (?, ?, ?, ?, ?, 1, ?)
@@ -320,14 +418,25 @@ export class ScoreStore {
     };
   }
 
-  userData(userId: string): { rows: ScoreRow[]; days: DayRow[]; quizzes: QuizRow[]; tournamentEntries: EntryRow[]; tournamentsCreated: TourneyRow[]; optedOut: boolean } {
+  userData(userId: string): {
+    rows: ScoreRow[];
+    days: DayRow[];
+    quizzes: QuizRow[];
+    tournamentEntries: EntryRow[];
+    tournamentsCreated: TourneyRow[];
+    eventSignups: { event_id: string; joined_at: number }[];
+    eventsCreated: EventRow[];
+    optedOut: boolean;
+  } {
     const rows = this.db.prepare('SELECT * FROM scores WHERE user_id = ? ORDER BY guild_id, game').all(userId) as unknown as ScoreRow[];
     const days = this.db.prepare('SELECT * FROM score_days WHERE user_id = ? ORDER BY guild_id, day, game').all(userId) as unknown as DayRow[];
     const quizzes = this.db.prepare('SELECT * FROM quizzes WHERE owner_id = ? ORDER BY scope, created_at').all(userId) as unknown as QuizRow[];
     const tournamentEntries = this.db.prepare('SELECT * FROM chess_entries WHERE user_id = ? ORDER BY joined_at').all(userId) as unknown as EntryRow[];
     const tournamentsCreated = this.db.prepare('SELECT * FROM chess_tourneys WHERE created_by = ? ORDER BY created_at').all(userId) as unknown as TourneyRow[];
+    const eventSignups = this.db.prepare('SELECT event_id, joined_at FROM event_signups WHERE user_id = ? ORDER BY joined_at').all(userId) as unknown as { event_id: string; joined_at: number }[];
+    const eventsCreated = this.db.prepare('SELECT * FROM events WHERE created_by = ? ORDER BY created_at').all(userId) as unknown as EventRow[];
     const optedOut = Boolean(this.db.prepare('SELECT 1 FROM opt_out WHERE user_id = ?').get(userId));
-    return { rows, days, quizzes, tournamentEntries, tournamentsCreated, optedOut };
+    return { rows, days, quizzes, tournamentEntries, tournamentsCreated, eventSignups, eventsCreated, optedOut };
   }
 
   /** Deletes the user's scores and the quizzes they wrote. */
@@ -340,6 +449,8 @@ export class ScoreStore {
       n += Number(this.db.prepare('DELETE FROM chess_entries WHERE user_id = ?').run(userId).changes);
       // Tournaments they organised stay for everyone else, without their ID.
       n += Number(this.db.prepare("UPDATE chess_tourneys SET created_by = '' WHERE created_by = ?").run(userId).changes);
+      n += Number(this.db.prepare('DELETE FROM event_signups WHERE user_id = ?').run(userId).changes);
+      n += Number(this.db.prepare("UPDATE events SET created_by = '' WHERE created_by = ?").run(userId).changes);
     });
     return n;
   }
@@ -457,6 +568,9 @@ export class ScoreStore {
       n += Number(this.db.prepare('DELETE FROM quizzes WHERE scope = ?').run(guildId).changes);
       this.db.prepare('DELETE FROM chess_entries WHERE tourney_id IN (SELECT id FROM chess_tourneys WHERE scope = ?)').run(guildId);
       n += Number(this.db.prepare('DELETE FROM chess_tourneys WHERE scope = ?').run(guildId).changes);
+      this.db.prepare('DELETE FROM event_signups WHERE event_id IN (SELECT id FROM events WHERE scope = ?)').run(guildId);
+      n += Number(this.db.prepare('DELETE FROM events WHERE scope = ?').run(guildId).changes);
+      this.deleteOrphanPosts();
     });
     return n;
   }
@@ -470,8 +584,59 @@ export class ScoreStore {
     this.transaction(() => {
       this.db.prepare("DELETE FROM chess_entries WHERE tourney_id IN (SELECT id FROM chess_tourneys WHERE status = 'finished' AND updated_at < ?)").run(cutoff);
       n += Number(this.db.prepare("DELETE FROM chess_tourneys WHERE status = 'finished' AND updated_at < ?").run(cutoff).changes);
+      // Events are only kept until shortly after they start: sign-ups have no use afterwards.
+      const eventCutoff = Date.now() - EVENT_KEEP_MS;
+      this.db.prepare("DELETE FROM event_signups WHERE event_id IN (SELECT id FROM events WHERE status != 'scheduled' AND updated_at < ?)").run(eventCutoff);
+      n += Number(this.db.prepare("DELETE FROM events WHERE status != 'scheduled' AND updated_at < ?").run(eventCutoff).changes);
+      this.deleteOrphanPosts();
     });
     return n;
+  }
+
+  private deleteOrphanPosts(): void {
+    this.db.prepare("DELETE FROM signup_posts WHERE kind = 'chess' AND ref_id NOT IN (SELECT id FROM chess_tourneys)").run();
+    this.db.prepare("DELETE FROM signup_posts WHERE kind = 'event' AND ref_id NOT IN (SELECT id FROM events)").run();
+  }
+
+  events(): EventRepo {
+    const db = this.db;
+    const COLS = ['channel_id', 'voice_channel_id', 'created_by', 'game', 'title', 'note', 'starts_at', 'max_players', 'status', 'updated_at'] as const;
+    return {
+      create: (r) =>
+        void db
+          .prepare(
+            'INSERT INTO events (id, scope, channel_id, voice_channel_id, created_by, game, title, note, starts_at, max_players, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          )
+          .run(r.id, r.scope, r.channel_id, r.voice_channel_id, r.created_by, r.game, r.title, r.note, r.starts_at, r.max_players, r.status, r.created_at, r.updated_at),
+      update: (id, patch) => {
+        const keys = COLS.filter((k) => patch[k] !== undefined);
+        if (!keys.length) return;
+        db.prepare(`UPDATE events SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => patch[k] as string | number), id);
+      },
+      get: (id) => (db.prepare('SELECT * FROM events WHERE id = ?').get(id) as unknown as EventRow | undefined) ?? null,
+      list: (scope) => db.prepare('SELECT * FROM events WHERE scope = ? ORDER BY starts_at').all(scope) as unknown as EventRow[],
+      due: (t) => db.prepare("SELECT * FROM events WHERE status = 'scheduled' AND starts_at <= ? ORDER BY starts_at").all(t) as unknown as EventRow[],
+      scheduled: () => db.prepare("SELECT * FROM events WHERE status = 'scheduled' ORDER BY starts_at").all() as unknown as EventRow[],
+      signups: (eid) => (db.prepare('SELECT user_id FROM event_signups WHERE event_id = ? ORDER BY joined_at').all(eid) as { user_id: string }[]).map((r) => r.user_id),
+      addSignup: (eid, uid, at) => void db.prepare('INSERT OR IGNORE INTO event_signups (event_id, user_id, joined_at) VALUES (?, ?, ?)').run(eid, uid, at),
+      removeSignup: (eid, uid) => Number(db.prepare('DELETE FROM event_signups WHERE event_id = ? AND user_id = ?').run(eid, uid).changes) > 0,
+    };
+  }
+
+  posts(): PostRepo {
+    const db = this.db;
+    return {
+      get: (kind, refId) => (db.prepare('SELECT * FROM signup_posts WHERE kind = ? AND ref_id = ?').get(kind, refId) as unknown as PostRow | undefined) ?? null,
+      save: (r) =>
+        void db
+          .prepare(
+            `INSERT INTO signup_posts (kind, ref_id, channel_id, message_id, posted_at, reminded) VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT (kind, ref_id) DO UPDATE SET channel_id = excluded.channel_id, message_id = excluded.message_id, posted_at = excluded.posted_at, reminded = excluded.reminded`,
+          )
+          .run(r.kind, r.ref_id, r.channel_id, r.message_id, r.posted_at, r.reminded),
+      markReminded: (kind, refId) => void db.prepare('UPDATE signup_posts SET reminded = 1 WHERE kind = ? AND ref_id = ?').run(kind, refId),
+      remove: (kind, refId) => void db.prepare('DELETE FROM signup_posts WHERE kind = ? AND ref_id = ?').run(kind, refId),
+    };
   }
 
   close(): void {

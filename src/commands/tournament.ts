@@ -16,12 +16,15 @@ import { endsAt, type ChessService, type TourneyEvent } from '../activity/chess/
 import { JUST_FOR_FUN } from '../shared/protocol.js';
 import { TIME_CONTROLS, tcName, TOURNEY_LIMITS, type TimeControl, type TourneySettings } from '../shared/chess.js';
 import type { TourneyRow } from '../store.js';
+import { escapeMd, type SignupBoard, type SignupSource } from '../events/board.js';
 import { isModerator } from '../moderation.js';
 import { log } from '../util/log.js';
+import { parseOffset, parseStart } from '../util/time.js';
+
+export { parseOffset, parseStart };
 
 const ephemeral = { flags: MessageFlags.Ephemeral } as const;
 const ts = (ms: number, style = 'F') => `<t:${Math.floor(ms / 1000)}:${style}>`;
-const escapeMd = (s: string) => s.replace(/([\\*_`~|>#[\]()-])/g, '\\$1');
 
 const tourneyOption = (required: boolean, mods = false) => (o: import('discord.js').SlashCommandStringOption) =>
   o
@@ -95,53 +98,6 @@ export const tournamentCommand = new SlashCommandBuilder()
 
 const MOD_ONLY = new Set(['create', 'edit', 'start-now', 'kick', 'remove']);
 
-/** Parses "+2", "-5:30", "UTC+1" into minutes east of UTC. */
-export function parseOffset(raw: string | null): number | null {
-  if (!raw) return 0;
-  const m = raw.trim().replace(/^(utc|gmt)/i, '').match(/^([+-]?)(\d{1,2})(?::?(\d{2}))?$/);
-  if (!m) return null;
-  const mins = Number(m[2]) * 60 + Number(m[3] ?? 0);
-  if (mins > 14 * 60) return null;
-  return m[1] === '-' ? -mins : mins;
-}
-
-/**
- * Parses a start time: "now", "in 2h", "90m", "1h30m", "18:30" (next time it's
- * 18:30), "2026-12-01 18:30", a Discord timestamp or Unix seconds. Clock times
- * are read in the given UTC offset (minutes). Returns ms, or null.
- */
-export function parseStart(raw: string, offsetMin: number, now = Date.now()): number | null {
-  const s = raw.trim().toLowerCase();
-  if (s === 'now') return now;
-  const discord = s.match(/^<t:(\d{9,11})(?::\w)?>$/) ?? s.match(/^(\d{10})$/);
-  if (discord) return Number(discord[1]) * 1000;
-  const rel = s.replace(/^in\s+/, '');
-  if (/^(\d+\s*(d|days?|h|hrs?|hours?|m|mins?|minutes?)\s*)+$/.test(rel)) {
-    let ms = 0;
-    for (const [, n, unit] of rel.matchAll(/(\d+)\s*(d|days?|h|hrs?|hours?|m|mins?|minutes?)/g)) {
-      ms += Number(n) * (unit!.startsWith('d') ? 86_400_000 : unit!.startsWith('h') ? 3_600_000 : 60_000);
-    }
-    return now + ms;
-  }
-  const shift = offsetMin * 60_000;
-  const clock = s.match(/^(\d{1,2})[:.](\d{2})$/);
-  if (clock) {
-    const [h, m] = [Number(clock[1]), Number(clock[2])];
-    if (h > 23 || m > 59) return null;
-    const local = new Date(now + shift);
-    let t = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), h, m) - shift;
-    if (t < now - 60_000) t += 86_400_000;
-    return t;
-  }
-  const full = s.match(/^(\d{4})-(\d{2})-(\d{2})[ t](\d{1,2})[:.](\d{2})$/);
-  if (full) {
-    const [y, mo, d, h, m] = full.slice(1).map(Number) as [number, number, number, number, number];
-    if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || m > 59) return null;
-    return Date.UTC(y, mo - 1, d, h, m) - shift;
-  }
-  return null;
-}
-
 function durationText(min: number): string {
   return min < 60 ? `${min} min` : min % 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min / 60} h`;
 }
@@ -155,38 +111,96 @@ function summaryLine(row: TourneyRow, players: number): string {
 const HOW_TO_PLAY = 'Join with `/tournament join` or in the Activity. To play, open `/play` in any voice channel and pick **Chess**: you get paired automatically while it runs.';
 const RULES = 'Arena rules: win 2, draw 1, loss 0. Two wins in a row puts you on fire 🔥 and doubles your points. Berserk (half your clock) adds a point to a win.';
 
-/** Posts tournament news to its channel. */
-export function tournamentAnnouncer(discord: Client) {
+/** Announcement embed of a tournament, with its sign-up count (kept up to date by the sign-up board). */
+function tourneyEmbed(row: TourneyRow, players: number): EmbedBuilder {
+  const status =
+    row.status === 'scheduled'
+      ? `Starts ${ts(row.starts_at)} (${ts(row.starts_at, 'R')})`
+      : row.status === 'running'
+        ? `**Running now**, ends ${ts(endsAt(row), 'R')}. Late joiners are welcome.`
+        : `Finished ${ts(endsAt(row), 'R')}.`;
+  return new EmbedBuilder()
+    .setColor(0xb58863)
+    .setTitle(`♟️ Chess tournament: ${row.name}`)
+    .setDescription(`${tcName(row.tc)} arena · ${durationText(row.duration_min)} · up to ${row.max_players} players\n${status}\n\n${HOW_TO_PLAY}\n\n${RULES}`)
+    .addFields({ name: 'Signed up', value: `${players}/${row.max_players}`, inline: true })
+    .setFooter({ text: row.status === 'finished' ? `🎈 ${JUST_FOR_FUN}` : 'Register below and I\'ll ping you when it starts.' });
+}
+
+/** Lets members sign up for chess tournaments with the buttons on the announcement. */
+export function chessSignupSource(chess: ChessService): SignupSource {
+  const rowOf = (id: string): TourneyRow | null => {
+    for (const scope of chess.scopes()) {
+      const row = chess.get(scope, id);
+      if (row) return row;
+    }
+    return null;
+  };
+  return {
+    kind: 'chess',
+    item(id) {
+      const row = rowOf(id);
+      if (!row) return null;
+      return {
+        scope: row.scope,
+        channelId: row.channel_id,
+        title: row.name,
+        startsAt: row.starts_at,
+        open: !chess.closed(row.scope, id),
+        ids: chess.entrants(row.scope, id),
+        max: row.max_players,
+      };
+    },
+    render(id) {
+      const row = rowOf(id);
+      return row ? tourneyEmbed(row, chess.entrants(row.scope, id).length) : null;
+    },
+    join: (scope, id, userId) => chess.join(scope, id, userId),
+    leave: (scope, id, userId) => chess.leave(scope, id, userId),
+    upcoming: () =>
+      chess
+        .scopes()
+        .flatMap((scope) => chess.list(scope))
+        .filter((r) => r.status === 'scheduled')
+        .map((r) => ({ id: r.id, startsAt: r.starts_at })),
+  };
+}
+
+/** Posts tournament news to its channel, with sign-up buttons and pings for everyone registered. */
+export function tournamentAnnouncer(discord: Client, board: () => SignupBoard) {
   return (ev: TourneyEvent) => {
     const { row } = ev;
     if (!row.channel_id) return;
-    const embed = new EmbedBuilder().setColor(0xb58863);
-    if (ev.kind === 'created') {
-      embed
-        .setTitle(`♟️ New chess tournament: ${row.name}`)
-        .setDescription(`${tcName(row.tc)} arena · ${durationText(row.duration_min)} · up to ${row.max_players} players\nStarts ${ts(row.starts_at)} (${ts(row.starts_at, 'R')})\n\n${HOW_TO_PLAY}\n\n${RULES}`);
-    } else if (ev.kind === 'started') {
-      embed.setTitle(`♟️ ${row.name} has started!`).setDescription(`${ev.players} signed up. It ends ${ts(endsAt(row), 'R')}. Late joiners are welcome.\n\n${HOW_TO_PLAY}`);
-    } else if (ev.kind === 'cancelled') {
-      embed.setColor(0x99aab5).setTitle(`♟️ ${row.name} was cancelled`).setDescription('A moderator removed this tournament.');
-    } else if (ev.kind === 'finished') {
-      const medals = ['🥇', '🥈', '🥉'];
-      embed
-        .setTitle(`♟️ ${row.name}: final standings`)
-        .setDescription(
-          ev.ranking.length
-            ? ev.ranking
-                .slice(0, 10)
-                .map((r, i) => `${medals[i] ?? `**${i + 1}.**`} <@${r.id}> · ${r.score} pts · ${r.wins}/${r.games} won`)
-                .join('\n')
-            : 'Nobody played a game.',
-        )
-        .setFooter({ text: `🎈 ${JUST_FOR_FUN}` });
-    }
     void (async () => {
-      const channel = await discord.channels.fetch(row.channel_id).catch(() => null);
-      if (!channel || !channel.isSendable()) return;
-      await channel.send({ embeds: [embed] });
+      const b = board();
+      if (ev.kind === 'created') {
+        await b.announce('chess', row.id);
+      } else if (ev.kind === 'changed') {
+        b.refresh('chess', row.id);
+      } else if (ev.kind === 'started') {
+        await b.refreshNow('chess', row.id);
+        await b.ping(row.channel_id, `♟️ **${escapeMd(row.name)}** has started! ${ev.players} signed up. It ends ${ts(endsAt(row), 'R')}. Late joiners are welcome.\n${HOW_TO_PLAY}`, ev.ids);
+      } else if (ev.kind === 'cancelled') {
+        await b.close('chess', row.id, tourneyEmbed(row, ev.players).setColor(0x99aab5).setTitle(`♟️ Cancelled: ${row.name}`).setFooter(null));
+        await b.ping(row.channel_id, `♟️ **${escapeMd(row.name)}** was cancelled by a moderator.`, ev.ids);
+      } else if (ev.kind === 'finished') {
+        await b.close('chess', row.id, tourneyEmbed(row, ev.ranking.length));
+        const medals = ['🥇', '🥈', '🥉'];
+        const embed = new EmbedBuilder()
+          .setColor(0xb58863)
+          .setTitle(`♟️ ${row.name}: final standings`)
+          .setDescription(
+            ev.ranking.length
+              ? ev.ranking
+                  .slice(0, 10)
+                  .map((r, i) => `${medals[i] ?? `**${i + 1}.**`} <@${r.id}> · ${r.score} pts · ${r.wins}/${r.games} won`)
+                  .join('\n')
+              : 'Nobody played a game.',
+          )
+          .setFooter({ text: `🎈 ${JUST_FOR_FUN}` });
+        const channel = await discord.channels.fetch(row.channel_id).catch(() => null);
+        if (channel && channel.isSendable()) await channel.send({ embeds: [embed] });
+      }
     })().catch((err) => log.warn('Could not post a tournament announcement', err));
   };
 }

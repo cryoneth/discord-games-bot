@@ -20,8 +20,12 @@ import { Hub, type HubConn } from '../src/activity/hub.js';
 import { cleanText } from '../src/activity/room.js';
 import { HUB_LIMITS, type ClientMessage, type ServerMessage } from '../src/shared/protocol.js';
 import { ScoreStore } from '../src/store.js';
+import { AuditLog, auditConfigFromEnv, setAuditLog } from '../src/util/audit.js';
 
-const store = new ScoreStore(mkdtempSync(join(tmpdir(), 'games-dev-')));
+const dataDir = mkdtempSync(join(tmpdir(), 'games-dev-'));
+// AUDIT_STDOUT=true (or AUDIT_FILE / AUDIT_WEBHOOK_URL) to try the audit log locally.
+setAuditLog(new AuditLog(auditConfigFromEnv(dataDir)));
+const store = new ScoreStore(dataDir);
 const chess = new ChessService({
   repo: store.chess(),
   record: (guildId, results) => (console.log(`[chess] ${guildId} results`, results), true),

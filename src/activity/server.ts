@@ -8,6 +8,7 @@ import type { Config } from '../config.js';
 import { gameInfo, HUB_LIMITS, type ClientMessage, type GameId, type ServerMessage } from '../shared/protocol.js';
 import type { ScoreStore } from '../store.js';
 import { isModeratorInGuild } from '../moderation.js';
+import { audit, auditLog } from '../util/audit.js';
 import { log } from '../util/log.js';
 import { TokenBucket } from '../util/ratelimit.js';
 import type { ChessService } from './chess/service.js';
@@ -319,6 +320,7 @@ export function startWebServer({ config, store, discord, chess }: Deps) {
         } catch (err) {
           const status = err instanceof HttpError ? err.status : 0;
           if (status !== 401 && status !== 403) log.warn('Activity authentication failed', err);
+          audit('activity.auth_failed', { status });
           return fail("Couldn't verify you with Discord. Close and relaunch the activity.");
         } finally {
           authenticating = false;
@@ -336,12 +338,23 @@ export function startWebServer({ config, store, discord, chess }: Deps) {
         if (userConnCount(identity.id) >= MAX_CONNS_PER_USER) return fail('Too many open sessions.');
         if (!room.join({ id: identity.id, name: identity.name, mod: identity.mod }, conn)) return fail('This activity is full.');
         connsByUser.set(identity.id, userConnCount(identity.id) + 1);
+        audit('activity.join', {
+          guildId: identity.guildId,
+          channelId: identity.channelId,
+          userId: identity.id,
+          userName: auditLog().includeNames ? identity.name : undefined,
+          instanceId: msg.instanceId,
+          mod: identity.mod,
+          players: room.connectedCount,
+        });
         return;
       }
 
       if (msg.t === 'g' && msg.m && typeof msg.m === 'object' && TEXT_MESSAGES.has(msg.m.t) && !guessBucket.take()) {
         return send({ t: 'g', m: { t: 'chat', kind: 'private', text: 'Slow down a little!' } });
       }
+      // Hub-level actions (switch game, back to menu, moderator takeover); in-game messages are too frequent.
+      if (msg.t === 'choose' || msg.t === 'menu' || msg.t === 'takeover') audit(`activity.${msg.t}`, { guildId: identity.guildId, channelId: identity.channelId, userId: identity.id, game: msg.t === 'choose' ? msg.game : undefined });
       try {
         room?.handle(identity.id, msg);
       } catch (err) {
@@ -354,6 +367,7 @@ export function startWebServer({ config, store, discord, chess }: Deps) {
       clearInterval(ping);
       if (identity && room) {
         room.leave(identity.id, conn);
+        audit('activity.leave', { guildId: identity.guildId, channelId: identity.channelId, userId: identity.id, game: room.currentGame ?? undefined, players: room.connectedCount });
         const n = userConnCount(identity.id) - 1;
         if (n <= 0) connsByUser.delete(identity.id);
         else connsByUser.set(identity.id, n);

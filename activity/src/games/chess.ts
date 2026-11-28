@@ -214,7 +214,7 @@ export function createChess(ctx: Ctx): View {
         actions.append(el('span', { className: 't-joined', textContent: 'Paused' }), button('Resume', () => send({ t: 'tpause', id: t.id, paused: false }), 'small accent'));
       } else {
         actions.append(
-          playing ? el('span', { className: 't-joined', textContent: 'Playing' }) : el('span', { className: 'waiting t-waiting' }, el('span', { className: 'dots' }, el('i'), el('i'), el('i')), 'Finding an opponent…'),
+          playing ? el('span', { className: 't-joined', textContent: 'Playing' }) : el('span', { className: 'waiting t-waiting' }, el('span', { className: 'dots' }, el('i'), el('i'), el('i')), t.waitingForGame ? 'Next opponent when a game ends…' : 'Finding an opponent…'),
           button('Pause', () => send({ t: 'tpause', id: t.id, paused: true }), 'small'),
         );
       }
@@ -464,7 +464,7 @@ export function createChess(ctx: Ctx): View {
         line = `${b.result === '1/2-1/2' ? 'Draw' : won ? 'You won!' : 'You lost'} · ${line}`;
       }
       side.push(el('div', { className: 'cp-result' }, el('div', { className: 'big', textContent: res }), el('div', { textContent: line })));
-      if (b.tourneyId && mine) side.push(el('p', { className: 'cl-note', textContent: 'Your next tournament game starts by itself in a few seconds, unless you pause.' }));
+      if (b.tourneyId && mine) side.push(el('p', { className: 'cl-note', textContent: 'Your next game starts by itself as soon as someone you haven’t just played is free, unless you pause.' }));
     } else if (b.firstMoveBy) {
       const c = el('span', { className: 'countdown' });
       c.dataset.at = String(b.firstMoveBy);
