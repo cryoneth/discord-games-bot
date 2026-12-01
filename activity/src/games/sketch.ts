@@ -183,6 +183,9 @@ export function createSketch(ctx: Ctx): View {
       inGame,
     );
 
+    // Lobby, game over and word picking show a full card, not a drawing: let the
+    // board use the whole stage so the card isn't squeezed into a short 4:3 box.
+    canvas.parentElement?.classList.toggle('full', s.phase === 'lobby' || s.phase === 'finished' || s.phase === 'choosing');
     toolbar.classList.toggle('hidden', !amDrawing());
     canvas.classList.toggle('can-draw', amDrawing());
     const canGuess = s.phase !== 'drawing' || (s.drawerId !== me() && !meP?.guessed);

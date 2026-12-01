@@ -73,6 +73,9 @@ canvas {
   border-radius: var(--radius); touch-action: none; display: block;
 }
 canvas.can-draw { cursor: crosshair; }
+/* No drawing on screen (lobby, game over, picking a word): the card gets the whole stage. */
+.board.full { width: 100%; height: 100%; aspect-ratio: auto; }
+.board.full canvas { visibility: hidden; }
 
 .overlay {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
