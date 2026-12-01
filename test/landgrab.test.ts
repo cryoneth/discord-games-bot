@@ -1,0 +1,238 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { RoomResult } from '../src/activity/base.js';
+import { LandEngine, type Snake } from '../src/activity/games/landgrab-engine.js';
+import { LandGrabRoom } from '../src/activity/games/landgrab.js';
+import { Cause, decodeRle, encodeRle, mapSide, type LandStateMessage } from '../src/shared/landgrab.js';
+
+const UP = 0;
+const RIGHT = 1;
+const DOWN = 2;
+const LEFT = 3;
+
+/** Seeded so spawns are repeatable. */
+function rng(seed = 1) {
+  return () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+}
+
+function world(...spots: [number, number, number][]): { e: LandEngine; s: Snake[] } {
+  const e = new LandEngine(40, rng());
+  const s = spots.map(([x, y, d], k) => {
+    const snake = e.add(`P${k}`);
+    e.placeAt(snake.i, x, y, d);
+    return snake;
+  });
+  return { e, s };
+}
+
+/** Steer `s` to `dir`, then step `n` times. */
+function go(e: LandEngine, s: Snake, dir: number, n: number, each?: () => void) {
+  e.turn(s.i, dir);
+  const all: number[] = [];
+  for (let k = 0; k < n; k++) {
+    each?.();
+    all.push(...e.step().d);
+  }
+  return all;
+}
+
+test('RLE round-trips the map', () => {
+  const cells = new Uint8Array([0, 0, 0, 3, 3, 1, 0, 0, 7]);
+  const out = new Uint8Array(cells.length);
+  decodeRle(encodeRle(cells), out);
+  assert.deepEqual(out, cells);
+});
+
+test('the map grows with the crowd, within limits', () => {
+  assert.equal(mapSide(1), 40);
+  assert.ok(mapSide(20) > mapSide(5));
+  assert.equal(mapSide(100), 200);
+});
+
+test('a fresh player gets a 5×5 square', () => {
+  const { s } = world([10, 10, RIGHT]);
+  assert.equal(s[0]!.cells, 25);
+});
+
+test('closing a loop claims the trail and everything inside it', () => {
+  const { e, s } = world([10, 10, RIGHT]);
+  const a = s[0]!;
+  go(e, a, RIGHT, 4); // (14,10), trail at x 13–14
+  assert.equal(a.trail.length, 2);
+  go(e, a, DOWN, 3); // (14,13)
+  go(e, a, LEFT, 4); // (10,13)
+  assert.equal(a.trail.length, 9);
+  go(e, a, UP, 1); // back on own land at (10,12)
+  assert.equal(a.trail.length, 0);
+  // 25 start + 9 trail + 2 enclosed cells at (13,11) and (13,12).
+  assert.equal(a.cells, 36);
+  assert.equal(e.owner[11 * 40 + 13], a.i);
+  assert.equal(e.trailOf.reduce((n, v) => n + v, 0), 0);
+});
+
+test('running over a trail knocks out its owner, who loses their land', () => {
+  // A heads right out of its land; B sits below and drives up through A's trail.
+  const { e, s } = world([10, 10, RIGHT], [16, 20, UP]);
+  const [a, b] = [s[0]!, s[1]!];
+  e.turn(a.i, RIGHT);
+  // After 6 ticks A's trail covers x 13–16 on row 10 and B has climbed to (16,14).
+  for (let k = 0; k < 6; k++) e.step();
+  assert.equal(a.alive, true);
+  const ko: number[] = [];
+  for (let k = 0; k < 4; k++) ko.push(...e.step().d);
+  assert.deepEqual(ko, [a.i, b.i, Cause.Cut]);
+  assert.equal(a.alive, false);
+  assert.equal(a.cells, 0);
+  assert.equal(b.kills, 1);
+  assert.equal(b.alive, true);
+});
+
+test('your own trail and the map edge knock you out', () => {
+  const self = world([10, 10, RIGHT]);
+  const a = self.s[0]!;
+  go(self.e, a, RIGHT, 4);
+  go(self.e, a, DOWN, 2);
+  go(self.e, a, LEFT, 1);
+  const ko = go(self.e, a, UP, 1); // (13,11) is still open ground
+  assert.deepEqual(ko, []);
+  // One more step up lands on its own trail at (13,10).
+  assert.deepEqual(go(self.e, a, UP, 1), [a.i, 0, Cause.Self]);
+
+  const wall = world([3, 3, LEFT]);
+  const w = wall.s[0]!;
+  const out = go(wall.e, w, LEFT, 4);
+  assert.deepEqual(out, [w.i, 0, Cause.Wall]);
+});
+
+test('head-on on open ground knocks out both; on your own land you survive', () => {
+  const open = world([10, 20, RIGHT], [26, 20, LEFT]);
+  const ko: number[] = [];
+  for (let k = 0; k < 10 && open.s.some((s) => s.alive); k++) ko.push(...open.e.step().d);
+  assert.equal(open.s[0]!.alive, false);
+  assert.equal(open.s[1]!.alive, false);
+
+  // B drives into A's land and meets A's head there.
+  const home = world([10, 20, RIGHT], [18, 20, LEFT]);
+  const [a, b] = [home.s[0]!, home.s[1]!];
+  // A stays home: it turns around inside its square every tick.
+  const cycle = [RIGHT, DOWN, LEFT, UP];
+  let k = 0;
+  while (b.alive && k < 12) {
+    home.e.turn(a.i, cycle[k % 4]!);
+    home.e.step();
+    k++;
+  }
+  assert.equal(b.alive, false);
+  assert.equal(a.alive, true);
+});
+
+test('taking all of someone’s land knocks them out', () => {
+  const { e, s } = world([10, 20, UP], [20, 20, RIGHT]);
+  const [a, b] = [s[0]!, s[1]!];
+  // B circles inside its own square while A draws a box around it.
+  const cycle = [RIGHT, DOWN, LEFT, UP];
+  let k = 0;
+  const circle = () => e.turn(b.i, cycle[k++ % 4]!);
+  const ko = [...go(e, a, UP, 4, circle), ...go(e, a, RIGHT, 14, circle), ...go(e, a, DOWN, 8, circle), ...go(e, a, LEFT, 14, circle)];
+  assert.deepEqual(ko, []);
+  assert.equal(b.cells, 25);
+  const last = go(e, a, UP, 2, circle);
+  assert.deepEqual(last, [b.i, a.i, Cause.Land]);
+  assert.equal(b.alive, false);
+  assert.equal(a.kills, 1);
+  assert.ok(a.cells > 25 + 25);
+});
+
+test('knocked out players come back after a while', () => {
+  const { e, s } = world([3, 3, LEFT]);
+  const a = s[0]!;
+  go(e, a, LEFT, 4);
+  assert.equal(a.alive, false);
+  for (let k = 0; k < 30; k++) e.step();
+  assert.equal(a.alive, true);
+  assert.equal(a.cells, 25);
+});
+
+test('turning back on yourself is ignored', () => {
+  const { e, s } = world([20, 20, RIGHT]);
+  e.turn(s[0]!.i, LEFT);
+  e.step();
+  assert.equal(s[0]!.dir, RIGHT);
+  assert.equal(s[0]!.x, 21);
+});
+
+test('bots play for a while without breaking the world', () => {
+  const e = new LandEngine(60, rng(7));
+  for (let k = 0; k < 8; k++) e.add(`Bot ${k}`, { bot: true });
+  for (let k = 0; k < 2000; k++) e.step();
+  // Land counts always match the map.
+  const counts = new Map<number, number>();
+  for (const o of e.owner) if (o) counts.set(o, (counts.get(o) ?? 0) + 1);
+  for (const s of e.snakes.values()) assert.equal(s.cells, counts.get(s.i) ?? 0, s.name);
+  // Trails on the map are exactly the alive players' trails.
+  const trail = new Map<number, number>();
+  e.trailOf.forEach((t) => t && trail.set(t, (trail.get(t) ?? 0) + 1));
+  for (const s of e.snakes.values()) assert.equal(s.trail.length, trail.get(s.i) ?? 0, s.name);
+  assert.ok([...e.snakes.values()].some((s) => s.peak > 25), 'bots should grab some land');
+});
+
+// ── Room ───────────────────────────────────────────────────────────────────
+
+function player() {
+  const inbox: ({ t: string } & Record<string, any>)[] = [];
+  return { conn: { send: (m: unknown) => inbox.push(m as never) }, inbox, state: () => [...inbox].reverse().find((m) => m.t === 'state') as LandStateMessage };
+}
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test('land grab room: countdown, ticks, late joiners, results', async () => {
+  let results: RoomResult[] = [];
+  const room = new LandGrabRoom({ instanceId: 'i', guildId: 'g', channelId: null, onGameEnd: (r) => (results = r) }, 5, 10, 60);
+  const a = player();
+  const b = player();
+  room.join({ id: 'a', name: 'A' }, a.conn);
+  room.join({ id: 'b', name: 'B' }, b.conn);
+  room.handle('a', { t: 'settings', settings: { minutes: 2, bots: 3 } });
+  room.handle('a', { t: 'start' });
+  assert.equal(room.currentPhase, 'countdown');
+  assert.ok(a.inbox.some((m) => m.t === 'snap'));
+  assert.equal(room.world!.snakes.size, 5);
+  assert.ok(a.state().you > 0);
+  await wait(30);
+  assert.equal(room.currentPhase, 'playing');
+  room.handle('a', { t: 'turn', d: 2 });
+  const late = player();
+  room.join({ id: 'c', name: 'C' }, late.conn);
+  assert.ok(late.inbox.some((m) => m.t === 'snap'));
+  assert.ok(a.inbox.some((m) => m.t === 'roster'));
+  assert.ok(late.state().you > 0);
+  await wait(250);
+  assert.ok(a.inbox.some((m) => m.t === 'tk'));
+  assert.equal(room.currentPhase, 'finished');
+  const final = a.state();
+  assert.equal(final.results?.length, 6);
+  // Bots never reach the leaderboard.
+  assert.deepEqual(results.map((r) => r.userId).sort(), ['a', 'b', 'c']);
+  room.dispose();
+});
+
+test('land grab room: leaving mid-game clears your land, coming back respawns you', async () => {
+  const room = new LandGrabRoom({ instanceId: 'i', guildId: 'g', channelId: null, onGameEnd: () => {} }, 5, 5, 60_000);
+  const a = player();
+  const b = player();
+  room.join({ id: 'a', name: 'A' }, a.conn);
+  room.join({ id: 'b', name: 'B' }, b.conn);
+  room.handle('a', { t: 'settings', settings: { minutes: 2, bots: 0 } });
+  room.handle('a', { t: 'start' });
+  await wait(20);
+  const idx = b.state().you;
+  room.leave('b', b.conn);
+  assert.equal(room.world!.snakes.get(idx)!.cells, 0);
+  assert.equal(room.world!.snakes.get(idx)!.active, false);
+  room.join({ id: 'b', name: 'B' }, b.conn);
+  assert.equal(room.world!.snakes.get(idx)!.cells, 25);
+  assert.equal(b.state().you, idx);
+  room.dispose();
+});

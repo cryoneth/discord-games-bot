@@ -21,8 +21,14 @@ const ephemeral = { flags: MessageFlags.Ephemeral } as const;
 const ts = (ms: number, style = 'F') => `<t:${Math.floor(ms / 1000)}:${style}>`;
 const COLOR = 0x57f287;
 
-/** Every game in `/menu`, plus "anything" for a general game night. Discord allows 25 choices. */
-export const EVENT_GAME_CHOICES = [...GUIDE.map((g) => ({ name: g.name, value: g.id })), { name: 'Anything / mixed games', value: 'other' }];
+/** Games nobody would plan an event around: a single anonymous vote. */
+const NOT_PLANNED = new Set(['wouldyourather']);
+
+/**
+ * Every game in `/menu` except one-question votes, plus "anything" for a general game night.
+ * Discord allows 25 choices.
+ */
+export const EVENT_GAME_CHOICES = [...GUIDE.filter((g) => !NOT_PLANNED.has(g.id)).map((g) => ({ name: g.name, value: g.id })), { name: 'Anything / mixed games', value: 'other' }];
 
 const gameName = (id: string) => GUIDE.find((g) => g.id === id)?.name ?? 'Game night';
 

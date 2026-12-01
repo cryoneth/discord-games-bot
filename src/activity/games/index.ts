@@ -6,6 +6,7 @@ import { Room } from '../room.js';
 import type { ChessService } from '../chess/service.js';
 import { ChessRoom } from './chess.js';
 import { ForbiddenRoom } from './forbidden.js';
+import { LandGrabRoom } from './landgrab.js';
 import { MarketRoom } from './market.js';
 import { MassReactionRoom } from './massreaction.js';
 import { OddOneOutRoom } from './oddoneout.js';
@@ -46,6 +47,8 @@ export function gameFactory({ store, chess, onGameEnd }: Deps) {
         return new MassReactionRoom(ctx);
       case 'chess':
         return new ChessRoom(ctx, chess);
+      case 'landgrab':
+        return new LandGrabRoom(ctx);
     }
   };
 }

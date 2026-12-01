@@ -40,6 +40,7 @@ const GAME_CHOICES: { name: string; value: GameId }[] = [
   { name: 'Perp Arena', value: 'market' },
   { name: 'Mass Reaction', value: 'massreaction' },
   { name: 'Chess', value: 'chess' },
+  { name: 'Land Grab', value: 'landgrab' },
 ];
 
 const PERIOD_LABELS: Record<Period, string> = { day: 'Today', week: 'This week', month: 'This month', all: 'All time' };
@@ -150,7 +151,7 @@ export function helpText(): string {
     '**Duels** (challenge someone)',
     '`/tictactoe` · `/fourinarow` · `/fiveinarow` · `/dotsandboxes` · `/matchsticks` · `/mancala` · `/higherlower` · `/hangman` · `/numberduel` · `/reaction` · `/rps`',
     '**Voice channel games** (`/play`, or the 🚀 Activities button in a voice call)',
-    'Sketch Party · Odd One Out · Forbidden Words · Quiz Arena · Perp Arena · Mass Reaction (up to 100 players) · Chess',
+    'Sketch Party · Odd One Out · Forbidden Words · Quiz Arena · Perp Arena · Mass Reaction · Land Grab (up to 100 players) · Chess',
     '**Chess tournaments** `/tournament list` · `/tournament join` (moderators: `create`, `edit`, `kick`, `remove`)',
     '**Planned events** `/event list` · `/event join`, or **Register** on the announcement. You get pinged when it starts (moderators: `/event create`)',
     '',

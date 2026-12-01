@@ -29,7 +29,8 @@ export type GameId =
   | 'laststanding'
   | 'minority'
   | 'massreaction'
-  | 'chess';
+  | 'chess'
+  | 'landgrab';
 
 export interface QuizRow {
   id: string;

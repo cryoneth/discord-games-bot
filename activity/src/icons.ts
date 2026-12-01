@@ -202,6 +202,10 @@ const ICONS = {
     d: 'M6 6.2 Q12 5.6 18 6 Q18.5 12 18.1 18 Q12 18.6 6.1 18.2 Q5.6 12 6 6.2 Z',
   },
   equals: { d: 'M5 9 L19 9.1 M5 15 L19 14.9' },
+  flag: {
+    f: 'M6.2 4.6 C9 3.4 11.4 5.6 14 4.8 C15.8 4.3 17.4 4 19.4 4.6 L19 13 C17 12.4 15.4 12.8 13.6 13.3 C11 14 8.8 11.8 6.3 13 Z', c: G,
+    d: 'M5.8 21 L6.2 3.6 M6.2 4.6 C9 3.4 11.4 5.6 14 4.8 C15.8 4.3 17.4 4 19.4 4.6 L19 13 C17 12.4 15.4 12.8 13.6 13.3 C11 14 8.8 11.8 6.3 13 M3.6 21.1 Q8 20.6 10.4 21',
+  },
 } satisfies Record<string, Spec>;
 
 export type IconName = keyof typeof ICONS;
@@ -230,7 +234,7 @@ const EMOJI: Record<string, IconName> = {
   '🗳': 'ballot', '✏': 'pencil', '🔁': 'repeat', '🗑': 'trash', '🔥': 'flame', '🏆': 'trophy', '🌍': 'globe',
   '🪙': 'coin', '🎲': 'dice', '🐂': 'bull', '🐻': 'bear', '🦀': 'wave', '🧨': 'rocket', '💥': 'boom',
   '🎭': 'ghost', '😈': 'coins', '🤝': 'equals', '🟢': 'up', '🔴': 'down', '⚪': 'speech',
-  '✓': 'check', '✗': 'cross', '✕': 'cross', '♟': 'pawn',
+  '✓': 'check', '✗': 'cross', '✕': 'cross', '♟': 'pawn', '🗺': 'flag',
 };
 
 const EMOJI_RE = new RegExp(`(${Object.keys(EMOJI).sort((a, b) => b.length - a.length).join('|')})\\uFE0F?`, 'gu');

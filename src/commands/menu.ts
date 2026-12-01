@@ -58,6 +58,7 @@ export const GUIDE: GuideEntry[] = [
   { id: 'quiz', name: 'Quiz Arena', kind: 'voice', short: 'Live quizzes, and you can write your own', players: '1–16 players', how: 'Fast multiple-choice quizzes with speed scoring and streaks. Play a built-in quiz or write your own in the editor; it’s saved for everyone on this server.', start: VOICE_START },
   { id: 'market', name: 'Perp Arena', kind: 'voice', short: 'A trading simulator with play money', players: '1–16 players', how: 'Trade a fictional token with play money: long or short with leverage, funding, liquidations and yield farms. Ends with a personal debrief.', start: VOICE_START },
   { id: 'massreaction', name: 'Mass Reaction', kind: 'voice', short: 'Tap when it turns green. Built for big crowds', players: '2–100 players', how: 'The pad turns red, then green at a random moment. Tap too early, miss it, or be among the slowest and you’re out. Last one left wins.', start: VOICE_START },
+  { id: 'landgrab', name: 'Land Grab', kind: 'voice', short: 'Draw loops to claim land. Up to 100 players', players: '1–100 players (bots optional)', how: 'You never stop moving. Leave your land to draw a trail and come back to claim the whole loop, even land other players held. Run over someone’s trail to knock them out; hitting your own trail or the edge knocks you out too. Knocked out players lose their land and come back small. Most land when the clock runs out wins.', start: VOICE_START },
   { id: 'chess', name: 'Chess', kind: 'voice', short: 'Clocked 1v1 games and arena tournaments up to 50', players: '2 per board · tournaments up to 50', how: 'Challenge someone in the call to a clocked game (1+0 up to 15+10), or watch the boards. Moderators schedule arena tournaments ahead of time: join early or late, and you’re paired automatically while it runs. Win 2, draw 1, two wins in a row doubles your points, and berserk (half your clock) adds a point to a win.', start: `${VOICE_START} Tournaments: \`/tournament list\` and \`/tournament join\`.` },
 ];
 
@@ -116,20 +117,31 @@ export function guideCard(id: string | null) {
   };
 }
 
-function dropdown(id: string, selected: string | null) {
-  return new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
-    new StringSelectMenuBuilder()
-      .setCustomId(id)
-      .setPlaceholder('Pick a game to learn more…')
-      .addOptions(
-        { label: 'Overview & house rules', value: 'overview', description: 'All games at a glance, leaderboards and who can do what', default: selected === null },
-        ...GUIDE.map((g) => ({
-          label: g.name,
-          value: g.id,
-          description: (g.kind === 'info' ? g.short : `${KIND_LABEL[g.kind]} · ${g.short}`).slice(0, 100),
-          default: g.id === selected,
-        })),
-      ),
+/**
+ * The dropdowns under the card. Discord allows 25 options per dropdown, so chat games and
+ * Activity games each get their own. Exported for tests.
+ */
+export const MENU_GROUPS: { key: string; placeholder: string; overview: boolean; entries: GuideEntry[] }[] = [
+  { key: 'chat', placeholder: 'Chat games and duels…', overview: true, entries: GUIDE.filter((g) => g.kind !== 'voice') },
+  { key: 'voice', placeholder: 'Voice channel games…', overview: false, entries: GUIDE.filter((g) => g.kind === 'voice') },
+];
+
+function dropdowns(id: string, selected: string | null) {
+  return MENU_GROUPS.map((group) =>
+    new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId(`${id}:${group.key}`)
+        .setPlaceholder(group.placeholder)
+        .addOptions(
+          ...(group.overview ? [{ label: 'Overview & house rules', value: 'overview', description: 'All games at a glance, leaderboards and who can do what', default: selected === null }] : []),
+          ...group.entries.map((g) => ({
+            label: g.name,
+            value: g.id,
+            description: (g.kind === 'info' ? g.short : `${KIND_LABEL[g.kind]} · ${g.short}`).slice(0, 100),
+            default: g.id === selected,
+          })),
+        ),
+    ),
   );
 }
 
@@ -139,7 +151,7 @@ export async function handleMenu(interaction: ChatInputCommandInteraction): Prom
   const id = `menu:${nonce()}`;
   const view = (selected: string | null, open = true) => {
     const c = guideCard(selected);
-    return card({ color: 0x5865f2, title: c.title, body: c.body, footer: `${JUST_FOR_FUN} · /help for the rules on one page`, rows: open ? [dropdown(id, selected)] : [] });
+    return card({ color: 0x5865f2, title: c.title, body: c.body, footer: `${JUST_FOR_FUN} · /help for the rules on one page`, rows: open ? dropdowns(id, selected) : [] });
   };
   const reply = await interaction.reply({ ...view(null), flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral, withResponse: true });
   const message = reply.resource?.message;
@@ -148,7 +160,7 @@ export async function handleMenu(interaction: ChatInputCommandInteraction): Prom
   let selected: string | null = null;
   const collector = message.createMessageComponentCollector({ componentType: ComponentType.StringSelect, time: MENU_MINUTES * 60_000 });
   collector.on('collect', async (pick) => {
-    if (pick.customId !== id) return;
+    if (!pick.customId.startsWith(`${id}:`)) return;
     const value = pick.values[0] ?? 'overview';
     selected = value === 'overview' ? null : value;
     await pick.update(view(selected)).catch(() => {});

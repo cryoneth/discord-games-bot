@@ -157,10 +157,12 @@ test('help text fits in one message and carries the disclaimer', () => {
 });
 
 test('/menu fits Discord limits and only names commands that exist', async () => {
-  const { GUIDE, guideCard } = await import('../src/commands/menu.js');
+  const { GUIDE, MENU_GROUPS, guideCard } = await import('../src/commands/menu.js');
   const { commands } = await import('../src/commands/index.js');
   const { GAMES } = await import('../src/shared/protocol.js');
-  assert.ok(GUIDE.length + 1 <= 25, `${GUIDE.length} dropdown options`);
+  for (const group of MENU_GROUPS) assert.ok(group.entries.length + (group.overview ? 1 : 0) <= 25, `${group.key}: too many dropdown options`);
+  assert.ok(MENU_GROUPS.length <= 5, 'at most 5 rows of components');
+  assert.equal(MENU_GROUPS.reduce((n, g) => n + g.entries.length, 0), GUIDE.length, 'every guide entry is in exactly one dropdown');
   assert.equal(new Set(GUIDE.map((g) => g.id)).size, GUIDE.length);
   const names = new Set(commands.map((c) => c.name));
   for (const g of GUIDE) {
