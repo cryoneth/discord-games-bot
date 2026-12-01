@@ -1,4 +1,4 @@
-import { Cause, DIRS, encodeRle, LAND_RESPAWN_TICKS, LAND_SPAWN_SIZE, opposite, type LandSnapMessage, type LandTickMessage, type RosterEntry } from '../../shared/landgrab.js';
+import { Cause, DIRS, encodeRle, LAND_SPAWN_SIZE, LAND_SPEED_MS, landRespawnTicks, opposite, type LandSnapMessage, type LandTickMessage, type RosterEntry } from '../../shared/landgrab.js';
 
 /** Random number in [0, 1). Injectable so tests are repeatable. */
 export type Rng = () => number;
@@ -37,6 +37,12 @@ interface BotMind {
   homing: boolean;
 }
 
+export interface LandRules {
+  /** The killer takes a knocked-out player's land (otherwise it goes back to nobody). */
+  steal: boolean;
+  respawnTicks: number;
+}
+
 const MAX_QUEUE = 3;
 const HALF = Math.floor(LAND_SPAWN_SIZE / 2);
 
@@ -53,10 +59,14 @@ export class LandEngine {
   private changes: number[] = [];
   private knockouts: number[] = [];
 
+  readonly rules: LandRules;
+
   constructor(
     readonly side: number,
     private readonly rng: Rng = Math.random,
+    rules: Partial<LandRules> = {},
   ) {
+    this.rules = { steal: false, respawnTicks: landRespawnTicks(LAND_SPEED_MS.normal), ...rules };
     this.owner = new Uint8Array(side * side);
     this.trailOf = new Uint8Array(side * side);
   }
@@ -229,11 +239,13 @@ export class LandEngine {
   private kill(s: Snake, by: number, cause: Cause): void {
     s.alive = false;
     s.deaths++;
-    s.respawnAt = this.tick + LAND_RESPAWN_TICKS;
+    s.respawnAt = this.tick + this.rules.respawnTicks;
     s.queue = [];
     for (const c of s.trail) if (this.trailOf[c] === s.i) this.trailOf[c] = 0;
     s.trail = [];
-    if (s.cells > 0) for (let c = 0; c < this.owner.length; c++) if (this.owner[c] === s.i) this.setOwner(c, 0);
+    // Their land goes to whoever knocked them out (if that mode is on and the killer is still standing), or back to nobody.
+    const heir = this.rules.steal && by && by !== s.i && cause !== Cause.Left && this.snakes.get(by)?.alive ? by : 0;
+    if (s.cells > 0) for (let c = 0; c < this.owner.length; c++) if (this.owner[c] === s.i) this.setOwner(c, heir);
     if (by && by !== s.i) {
       const killer = this.snakes.get(by);
       if (killer) killer.kills++;

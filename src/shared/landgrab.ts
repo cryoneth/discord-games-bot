@@ -6,11 +6,12 @@
  * small `tk` message with what changed; clients replay it on their own copy.
  */
 
+/** Tick length at normal speed. */
 export const LAND_TICK_MS = 110;
 /** Side of the starting square of land. */
 export const LAND_SPAWN_SIZE = 5;
-/** Ticks between dying and coming back with a fresh square. */
-export const LAND_RESPAWN_TICKS = 27;
+/** Time between being knocked out and coming back with a fresh square. */
+export const LAND_RESPAWN_MS = 3000;
 export const LAND_COUNTDOWN_MS = 3000;
 export const LAND_MAX_PLAYERS = 100;
 
@@ -28,17 +29,35 @@ export function mapSide(count: number): number {
   return Math.max(40, Math.min(200, Math.round(Math.sqrt(Math.max(1, count) * 450))));
 }
 
+export type LandSpeed = 'normal' | 'fast' | 'super';
+/** What happens to a knocked-out player's land: the killer takes it, or it goes back to nobody. */
+export type LandLoot = 'killer' | 'none';
+
 export interface LandSettings {
   minutes: number;
   bots: number;
+  speed: LandSpeed;
+  loot: LandLoot;
 }
-export const LAND_OPTIONS = { minutes: [2, 3, 5], bots: [0, 3, 6] } as const;
-export const DEFAULT_LAND_SETTINGS: LandSettings = { minutes: 3, bots: 3 };
+export const LAND_OPTIONS = {
+  minutes: [2, 3, 5],
+  bots: [0, 3, 6],
+  speed: ['normal', 'fast', 'super'],
+  loot: ['killer', 'none'],
+} as const;
+export const DEFAULT_LAND_SETTINGS: LandSettings = { minutes: 3, bots: 3, speed: 'normal', loot: 'killer' };
+
+/** Milliseconds per tick (one cell of movement) at each speed. */
+export const LAND_SPEED_MS: Record<LandSpeed, number> = { normal: LAND_TICK_MS, fast: 80, super: 55 };
+
+/** Respawn wait in ticks, so it lasts about the same time at every speed. */
+export const landRespawnTicks = (tickMs: number) => Math.round(LAND_RESPAWN_MS / tickMs);
 
 export function validLandSettings(x: unknown): x is LandSettings {
   if (!x || typeof x !== 'object') return false;
   const s = x as Record<string, unknown>;
-  return (LAND_OPTIONS.minutes as readonly unknown[]).includes(s.minutes) && (LAND_OPTIONS.bots as readonly unknown[]).includes(s.bots);
+  const has = (list: readonly unknown[], v: unknown) => list.includes(v);
+  return has(LAND_OPTIONS.minutes, s.minutes) && has(LAND_OPTIONS.bots, s.bots) && has(LAND_OPTIONS.speed, s.speed) && has(LAND_OPTIONS.loot, s.loot);
 }
 
 /** Why someone was knocked out. */

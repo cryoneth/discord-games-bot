@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { RoomResult } from '../src/activity/base.js';
 import { LandEngine, type Snake } from '../src/activity/games/landgrab-engine.js';
 import { LandGrabRoom } from '../src/activity/games/landgrab.js';
-import { Cause, decodeRle, encodeRle, mapSide, type LandStateMessage } from '../src/shared/landgrab.js';
+import { Cause, decodeRle, DEFAULT_LAND_SETTINGS, encodeRle, mapSide, validLandSettings, type LandStateMessage } from '../src/shared/landgrab.js';
 
 const UP = 0;
 const RIGHT = 1;
@@ -19,7 +19,11 @@ function rng(seed = 1) {
 }
 
 function world(...spots: [number, number, number][]): { e: LandEngine; s: Snake[] } {
-  const e = new LandEngine(40, rng());
+  return worldWith({}, ...spots);
+}
+
+function worldWith(rules: Partial<LandEngine['rules']>, ...spots: [number, number, number][]): { e: LandEngine; s: Snake[] } {
+  const e = new LandEngine(40, rng(), rules);
   const s = spots.map(([x, y, d], k) => {
     const snake = e.add(`P${k}`);
     e.placeAt(snake.i, x, y, d);
@@ -106,6 +110,48 @@ test('a knocked-out player’s land stays empty, even when it sits inside yours'
   assert.equal(a.trail.length, 0);
   assert.equal(e.owner[11 * 40 + 13], a.i);
   for (let y = 28; y <= 32; y++) for (let x = 28; x <= 32; x++) assert.equal(e.owner[y * 40 + x], 0, `(${x},${y})`);
+});
+
+test('with the killer-takes-it mode, a cut hands the victim’s land to the killer', () => {
+  // Same cut as above: B drives up through A's trail.
+  const { e, s } = worldWith({ steal: true }, [10, 10, RIGHT], [16, 20, UP]);
+  const [a, b] = [s[0]!, s[1]!];
+  e.turn(a.i, RIGHT);
+  const ko: number[] = [];
+  for (let k = 0; k < 10; k++) ko.push(...e.step().d);
+  assert.deepEqual(ko, [a.i, b.i, Cause.Cut]);
+  assert.equal(a.cells, 0);
+  assert.equal(b.cells, 50);
+  assert.equal(e.owner[10 * 40 + 10], b.i);
+});
+
+test('own goals and players leaving never hand land to anyone', () => {
+  const self = worldWith({ steal: true }, [10, 10, RIGHT], [30, 30, LEFT]);
+  const a = self.s[0]!;
+  go(self.e, a, RIGHT, 4);
+  go(self.e, a, DOWN, 2);
+  go(self.e, a, LEFT, 1);
+  go(self.e, a, UP, 2);
+  assert.equal(a.alive, false);
+  assert.equal(self.e.owner[10 * 40 + 10], 0);
+  self.e.deactivate(self.s[1]!.i);
+  assert.equal(self.e.owner[30 * 40 + 30], 0);
+});
+
+test('respawn wait scales with speed, and settings need every option', () => {
+  const { e, s } = worldWith({ respawnTicks: 5 }, [10, 10, RIGHT]);
+  const a = s[0]!;
+  go(e, a, RIGHT, 4);
+  go(e, a, DOWN, 2);
+  go(e, a, LEFT, 1);
+  go(e, a, UP, 2);
+  assert.equal(a.alive, false);
+  for (let k = 0; k < 5; k++) e.step();
+  assert.equal(a.alive, true);
+  assert.ok(validLandSettings(DEFAULT_LAND_SETTINGS));
+  assert.equal(DEFAULT_LAND_SETTINGS.loot, 'killer');
+  assert.ok(!validLandSettings({ minutes: 3, bots: 3 }));
+  assert.ok(!validLandSettings({ ...DEFAULT_LAND_SETTINGS, speed: 'ludicrous' }));
 });
 
 test('your own trail knocks you out; the map edge just stops you', () => {
@@ -234,7 +280,7 @@ test('land grab room: countdown, ticks, late joiners, results', async () => {
   const b = player();
   room.join({ id: 'a', name: 'A' }, a.conn);
   room.join({ id: 'b', name: 'B' }, b.conn);
-  room.handle('a', { t: 'settings', settings: { minutes: 2, bots: 3 } });
+  room.handle('a', { t: 'settings', settings: { minutes: 2, bots: 3, speed: 'fast', loot: 'killer' } });
   room.handle('a', { t: 'start' });
   assert.equal(room.currentPhase, 'countdown');
   assert.ok(a.inbox.some((m) => m.t === 'snap'));
@@ -264,7 +310,7 @@ test('land grab room: leaving mid-game clears your land, coming back respawns yo
   const b = player();
   room.join({ id: 'a', name: 'A' }, a.conn);
   room.join({ id: 'b', name: 'B' }, b.conn);
-  room.handle('a', { t: 'settings', settings: { minutes: 2, bots: 0 } });
+  room.handle('a', { t: 'settings', settings: { minutes: 2, bots: 0, speed: 'normal', loot: 'none' } });
   room.handle('a', { t: 'start' });
   await wait(20);
   const idx = b.state().you;

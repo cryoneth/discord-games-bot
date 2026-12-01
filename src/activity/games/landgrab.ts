@@ -2,7 +2,8 @@ import {
   DEFAULT_LAND_SETTINGS,
   LAND_COUNTDOWN_MS,
   LAND_MAX_PLAYERS,
-  LAND_TICK_MS,
+  LAND_SPEED_MS,
+  landRespawnTicks,
   mapSide,
   validLandSettings,
   type LandPhase,
@@ -48,10 +49,12 @@ export class LandGrabRoom extends BaseRoom<LandSeat> {
   private endTick = 0;
   private loop: NodeJS.Timeout | null = null;
   private results: LandResult[] | null = null;
+  private tickMs = LAND_SPEED_MS.normal;
 
   constructor(
     ctx: RoomContext,
-    private readonly tickMs = LAND_TICK_MS,
+    /** Fixed tick length for tests; otherwise it comes from the speed setting. */
+    private readonly tickOverride: number | null = null,
     private readonly countdownMs = LAND_COUNTDOWN_MS,
     /** Shorter in tests. */
     private readonly minuteMs = 60_000,
@@ -78,13 +81,17 @@ export class LandGrabRoom extends BaseRoom<LandSeat> {
 
   protected override applySettings(raw: unknown): boolean {
     if (!validLandSettings(raw)) return false;
-    this.settings = { minutes: raw.minutes, bots: raw.bots };
+    this.settings = { minutes: raw.minutes, bots: raw.bots, speed: raw.speed, loot: raw.loot };
     return true;
   }
 
   protected begin(): void {
     const people = this.connected();
-    const engine = new LandEngine(mapSide(people.length + this.settings.bots));
+    this.tickMs = this.tickOverride ?? LAND_SPEED_MS[this.settings.speed];
+    const engine = new LandEngine(mapSide(people.length + this.settings.bots), Math.random, {
+      steal: this.settings.loot === 'killer',
+      respawnTicks: landRespawnTicks(LAND_SPEED_MS[this.settings.speed]),
+    });
     this.engine = engine;
     this.results = null;
     for (const s of this.players.values()) s.idx = 0;
@@ -94,7 +101,7 @@ export class LandGrabRoom extends BaseRoom<LandSeat> {
     this.phase = 'countdown';
     this.endsAt = Date.now() + this.countdownMs;
     this.sendSnapshot();
-    this.system(`🗺️ ${people.length} player${people.length === 1 ? '' : 's'}${this.settings.bots ? ` and ${this.settings.bots} bots` : ''}. Most land after ${this.settings.minutes} minutes wins!`);
+    this.system(`🗺️ ${people.length} player${people.length === 1 ? '' : 's'}${this.settings.bots ? ` and ${this.settings.bots} bots` : ''}. Most land after ${this.settings.minutes} minutes wins! ${{ normal: 'Normal', fast: 'Fast', super: 'Super fast' }[this.settings.speed]} speed, ${this.settings.loot === 'killer' ? 'and knocking someone out takes their land' : 'and a knocked-out player’s land is cleared'}.`);
     this.later(this.countdownMs, () => this.play());
   }
 

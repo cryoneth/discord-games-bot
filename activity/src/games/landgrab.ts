@@ -5,9 +5,11 @@ import {
   decodeRle,
   DIRS,
   LAND_OPTIONS,
-  LAND_RESPAWN_TICKS,
-  LAND_TICK_MS,
+  LAND_SPEED_MS,
+  landRespawnTicks,
+  type LandLoot,
   type LandResult,
+  type LandSpeed,
   type LandRosterMessage,
   type LandSnapMessage,
   type LandStateMessage,
@@ -20,6 +22,9 @@ const INK = '#2b2d42';
 const PAPER = '#fffdf6';
 const OUTSIDE = '#e6dfca';
 const FONT = "700 13px Kalam, 'Segoe Print', 'Comic Sans MS', cursive";
+
+const SPEED_LABEL: Record<LandSpeed, string> = { normal: 'Normal', fast: 'Fast', super: 'Super fast' };
+const LOOT_LABEL: Record<LandLoot, string> = { killer: 'Killer takes the land', none: 'Land is cleared' };
 
 const KEYS: Record<string, number> = { ArrowUp: 0, KeyW: 0, ArrowRight: 1, KeyD: 1, ArrowDown: 2, KeyS: 2, ArrowLeft: 3, KeyA: 3 };
 
@@ -96,6 +101,8 @@ export function createLandGrab(ctx: Ctx): View {
   const hudCenter = el('div', { className: 'lg-center' });
 
   const me = () => state?.you ?? 0;
+  /** Milliseconds per move at this game's speed. */
+  const tickMs = () => LAND_SPEED_MS[state?.settings.speed ?? 'normal'] ?? LAND_SPEED_MS.normal;
   const nameOf = (i: number) => roster.get(i)?.name ?? 'Someone';
   const isLive = () => state?.phase === 'countdown' || state?.phase === 'playing';
 
@@ -162,13 +169,16 @@ export function createLandGrab(ctx: Ctx): View {
 
   function onTick(m: LandTickMessage) {
     if (!side) return;
-    // Land that knocked-out players leave behind, so it can crumble away instead of vanishing.
-    const victims = new Map<number, number[]>();
-    for (let k = 0; k + 2 < m.d.length; k += 3) victims.set(m.d[k]!, []);
+    // Land that knocked-out players leave behind (to nobody, or to their killer), so it can animate instead of snapping.
+    const victims = new Map<number, { cells: number[]; to: number }>();
+    for (let k = 0; k + 2 < m.d.length; k += 3) victims.set(m.d[k]!, { cells: [], to: -1 });
     for (let k = 0; k + 1 < m.o.length; k += 2) {
       const c = m.o[k]!;
-      const was = owner[c]!;
-      if (m.o[k + 1] === 0 && victims.has(was)) victims.get(was)!.push(c);
+      const v = victims.get(owner[c]!);
+      if (v) {
+        if (v.to < 0) v.to = m.o[k + 1]!;
+        if (m.o[k + 1] === v.to) v.cells.push(c);
+      }
       setCell(c, m.o[k + 1]!);
     }
     const now = performance.now();
@@ -188,7 +198,8 @@ export function createLandGrab(ctx: Ctx): View {
           y: h.y,
           d: h.d,
           trail: trails.get(v) ?? [],
-          land: victims.get(v) ?? [],
+          land: victims.get(v)?.cells ?? [],
+          heir: Math.max(0, victims.get(v)?.to ?? 0),
           cut,
           by,
           me: me(),
@@ -197,7 +208,7 @@ export function createLandGrab(ctx: Ctx): View {
       }
       trails.delete(v);
       heads.delete(v);
-      deadUntil.set(v, m.k + LAND_RESPAWN_TICKS);
+      deadUntil.set(v, m.k + landRespawnTicks(tickMs()));
       if (by) kills.set(by, (kills.get(by) ?? 0) + 1);
       const text = knockoutText(v, by, cause);
       if (text) addFeed(text, v === me() || by === me());
@@ -316,7 +327,7 @@ export function createLandGrab(ctx: Ctx): View {
     }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     const cs = Math.max(10, Math.min(W, H) / 26);
-    const a = state?.phase === 'playing' ? Math.min(1, (performance.now() - lastTickAt) / LAND_TICK_MS) : 1;
+    const a = state?.phase === 'playing' ? Math.min(1, (performance.now() - lastTickAt) / tickMs()) : 1;
     const at = (h: Head): [number, number] => [h.px + (h.x - h.px) * a + 0.5, h.py + (h.y - h.py) * a + 0.5];
 
     // Follow yourself; when out, stay where you fell. Spectators follow the leader.
@@ -507,8 +518,8 @@ export function createLandGrab(ctx: Ctx): View {
       center('count', left > 0 ? String(left) : 'Go!', 'Swipe or use the arrow keys to steer');
     } else if (myDeath && me()) {
       const until = deadUntil.get(me());
-      const ticksLeft = until !== undefined ? until - tick - (now - lastTickAt) / LAND_TICK_MS : 0;
-      center('ko', myDeath.text, ticksLeft > 0 ? `Back in ${Math.ceil((ticksLeft * LAND_TICK_MS) / 1000)}s with a fresh patch` : 'Back in a moment…');
+      const ticksLeft = until !== undefined ? until - tick - (now - lastTickAt) / tickMs() : 0;
+      center('ko', myDeath.text, ticksLeft > 0 ? `Back in ${Math.ceil((ticksLeft * tickMs()) / 1000)}s with a fresh patch` : 'Back in a moment…');
     } else center(null, '', '');
     renderLiveList();
   }
@@ -624,7 +635,12 @@ export function createLandGrab(ctx: Ctx): View {
           el('li', { textContent: 'You never stop moving. Steer with a swipe or the arrow keys.' }),
           el('li', { textContent: 'Leave your land to draw a trail, then come back: the whole loop becomes yours, even land other players held.' }),
           el('li', { textContent: 'Run over someone’s trail to knock them out. Your own trail or a head-on crash out on open ground knocks you out too. The edge of the map just stops you until you turn.' }),
-          el('li', { textContent: 'Knocked out? You lose your land and come back small. Most land when the clock runs out wins.' }),
+          el('li', {
+            textContent:
+              s.settings.loot === 'killer'
+                ? 'Knocked out? Whoever got you takes all your land, and you come back small. Most land when the clock runs out wins.'
+                : 'Knocked out? Your land is cleared and you come back small. Most land when the clock runs out wins.',
+          }),
         ),
       );
     }
@@ -635,8 +651,17 @@ export function createLandGrab(ctx: Ctx): View {
           el('div', { className: 'settings-title', textContent: 'Game settings' }),
           settingRow('Length', chips(LAND_OPTIONS.minutes, s.settings.minutes as 2 | 3 | 5, (v) => `${v} min`, true, (minutes) => ctx.send({ t: 'settings', settings: { ...s.settings, minutes } }))),
           settingRow('Bots', chips(LAND_OPTIONS.bots, s.settings.bots as 0 | 3 | 6, (v) => (v ? String(v) : 'None'), true, (bots) => ctx.send({ t: 'settings', settings: { ...s.settings, bots } }))),
+          settingRow('Speed', chips(LAND_OPTIONS.speed, s.settings.speed, (v) => SPEED_LABEL[v], true, (speed) => ctx.send({ t: 'settings', settings: { ...s.settings, speed } }))),
+          settingRow('Knockouts', chips(LAND_OPTIONS.loot, s.settings.loot, (v) => LOOT_LABEL[v], true, (loot) => ctx.send({ t: 'settings', settings: { ...s.settings, loot } }))),
         )
-      : el('div', { className: 'settings summary' }, el('span', { className: 'label', textContent: 'Game' }), el('span', { textContent: `${s.settings.minutes} min · ${s.settings.bots ? `${s.settings.bots} bots` : 'no bots'}` }));
+      : el(
+          'div',
+          { className: 'settings summary' },
+          el('span', { className: 'label', textContent: 'Game' }),
+          el('span', {
+            textContent: `${s.settings.minutes} min · ${s.settings.bots ? `${s.settings.bots} bots` : 'no bots'} · ${SPEED_LABEL[s.settings.speed]} · ${s.settings.loot === 'killer' ? 'killer takes the land' : 'land is cleared'}`,
+          }),
+        );
     stageCard(
       ui.stage,
       ...head,
@@ -754,8 +779,10 @@ interface Knockout {
   y: number;
   d: number;
   trail: number[];
-  /** Cells the player held, now empty. */
+  /** Cells the player held, now empty or the killer's. */
   land: number[];
+  /** Who got the land: 0 when it went back to nobody. */
+  heir: number;
   /** Trail square the killer ran over, for cuts. */
   cut: [number, number] | null;
   by: number;
@@ -783,7 +810,7 @@ function createFx() {
   const GLOW_MS = 600;
   const GRAVITY = 7;
 
-  let crumbles: { i: number; cells: number[]; delays: Float32Array; at: number; end: number }[] = [];
+  let crumbles: { i: number; to: number; cells: number[]; delays: Float32Array; at: number; end: number }[] = [];
   let shards: { i: number; cells: number[]; delays: Float32Array; at: number; end: number }[] = [];
   let ghosts: { i: number; x: number; y: number; d: number; at: number }[] = [];
   let rings: { x: number; y: number; at: number; color: string; size: number; width: number }[] = [];
@@ -843,17 +870,19 @@ function createFx() {
       burst(cx, cy, now, 10, ['#fff', headOf(k.by), INK], 6);
     }
 
-    // The land crumbles away in a ripple from where they fell.
+    // The land crumbles away in a ripple from where they fell, or flips to the killer's colour
+    // square by square, spreading out from where the killer struck.
     if (k.land.length) {
       const delays = new Float32Array(k.land.length);
+      const [fx, fy] = k.heir && k.cut ? [k.cut[0] + 0.5, k.cut[1] + 0.5] : [hx, hy];
       let end = 0;
       k.land.forEach((c, j) => {
-        const dx = (c % side) + 0.5 - hx;
-        const dy = Math.floor(c / side) + 0.5 - hy;
+        const dx = (c % side) + 0.5 - fx;
+        const dy = Math.floor(c / side) + 0.5 - fy;
         delays[j] = Math.min(900, Math.sqrt(dx * dx + dy * dy) * 28 + Math.random() * 60);
         end = Math.max(end, delays[j]!);
       });
-      crumbles.push({ i: k.i, cells: k.land, delays, at: now, end: end + LAND_MS });
+      crumbles.push({ i: k.i, to: k.heir, cells: k.land, delays, at: now, end: end + LAND_MS });
     }
 
     if (k.by) {
@@ -895,8 +924,9 @@ function createFx() {
     for (const f of crumbles) {
       const color = fillOf(f.i);
       const rim = headOf(f.i);
+      const shine = f.to ? headOf(f.to) : '';
       f.cells.forEach((c, j) => {
-        if (v.owner[c] !== 0 || !visible(v, c)) return;
+        if (v.owner[c] !== f.to || !visible(v, c)) return;
         const t = (now - f.at - f.delays[j]!) / LAND_MS;
         if (t >= 1) return;
         const x = c % side;
@@ -904,6 +934,24 @@ function createFx() {
         if (t <= 0) {
           g.fillStyle = color;
           g.fillRect(ox + x * cs, oy + y * cs, cs + 0.5, cs + 0.5);
+          return;
+        }
+        if (f.to) {
+          // Taken over: the square flips like a card, old colour squeezing away, then a flash
+          // of the killer's colour opening up over their new land.
+          const cx = ox + (x + 0.5) * cs;
+          const lift = cs * Math.sin(t * Math.PI) * 0.12;
+          if (t < 0.5) {
+            const w = cs * (1 - easeIn(t * 2));
+            g.fillStyle = t < 0.12 ? rim : color;
+            g.fillRect(cx - w / 2, oy + y * cs - lift, w, cs + 0.5);
+          } else {
+            const w = cs * easeOut((t - 0.5) * 2);
+            g.globalAlpha = 0.85 * (1 - (t - 0.5) * 2);
+            g.fillStyle = shine;
+            g.fillRect(cx - w / 2, oy + y * cs - lift, w, cs + 0.5);
+            g.globalAlpha = 1;
+          }
           return;
         }
         // Each square lifts a little, flashes its rim colour, then shrinks and drops away.
