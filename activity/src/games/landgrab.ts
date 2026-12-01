@@ -74,7 +74,8 @@ export function createLandGrab(ctx: Ctx): View {
   const trails = new Map<number, number[]>();
   const deadUntil = new Map<number, number>();
   const kills = new Map<number, number>();
-  let feed: { text: string; at: number; mine: boolean }[] = [];
+  /** Kill feed lines on screen. Each is added once and faded out, never rebuilt, so nothing flickers. */
+  let feed: { li: HTMLLIElement; at: number; fading: boolean }[] = [];
   let myDeath: { text: string } | null = null;
   let camX = 0;
   let camY = 0;
@@ -140,7 +141,7 @@ export function createLandGrab(ctx: Ctx): View {
     lastTickAt = performance.now();
     if (m.tick === 0) {
       kills.clear();
-      feed = [];
+      clearFeed();
     }
     myDeath = null;
     miniBase.width = side;
@@ -169,10 +170,9 @@ export function createLandGrab(ctx: Ctx): View {
       deadUntil.set(v, m.k + LAND_RESPAWN_TICKS);
       if (by) kills.set(by, (kills.get(by) ?? 0) + 1);
       const text = knockoutText(v, by, cause);
-      if (text) feed.push({ text, at: performance.now(), mine: v === me() || by === me() });
+      if (text) addFeed(text, v === me() || by === me());
       if (v === me()) myDeath = { text: deathText(by, cause) };
     }
-    feed = feed.slice(-5);
     const next = new Map<number, Head>();
     for (let k = 0; k + 3 < m.p.length; k += 4) {
       const i = m.p[k]!;
@@ -196,6 +196,34 @@ export function createLandGrab(ctx: Ctx): View {
     drawMini();
   }
 
+  const FEED_MS = 4500;
+  const FEED_MAX = 5;
+
+  function addFeed(text: string, mine: boolean) {
+    const li = el('li', { className: mine ? 'mine' : '', textContent: text });
+    hudFeed.append(li);
+    feed.push({ li, at: performance.now(), fading: false });
+    // Too many at once: the oldest fade out early.
+    for (const f of feed.slice(0, Math.max(0, feed.length - FEED_MAX))) fadeOut(f);
+  }
+
+  function fadeOut(f: (typeof feed)[number]) {
+    if (f.fading) return;
+    f.fading = true;
+    f.li.classList.add('gone');
+    setTimeout(() => f.li.remove(), 400);
+    feed = feed.filter((x) => x !== f);
+  }
+
+  function ageFeed(now: number) {
+    for (const f of [...feed]) if (now - f.at > FEED_MS) fadeOut(f);
+  }
+
+  function clearFeed() {
+    feed = [];
+    hudFeed.replaceChildren();
+  }
+
   function knockoutText(v: number, by: number, cause: number): string {
     const victim = nameOf(v);
     switch (cause) {
@@ -203,8 +231,6 @@ export function createLandGrab(ctx: Ctx): View {
         return `${nameOf(by)} cut ${victim}`;
       case Cause.Self:
         return `${victim} ran over their own trail`;
-      case Cause.Wall:
-        return `${victim} hit the edge`;
       case Cause.HeadOn:
         return by ? `${victim} crashed into ${nameOf(by)}` : `${victim} crashed`;
       case Cause.Land:
@@ -220,8 +246,6 @@ export function createLandGrab(ctx: Ctx): View {
         return `${nameOf(by)} cut your trail`;
       case Cause.Self:
         return 'You ran over your own trail';
-      case Cause.Wall:
-        return 'You hit the edge of the map';
       case Cause.HeadOn:
         return by ? `You crashed into ${nameOf(by)}` : 'You crashed';
       case Cause.Land:
@@ -286,11 +310,6 @@ export function createLandGrab(ctx: Ctx): View {
     const x1 = Math.min(side - 1, Math.ceil((W - ox) / cs) + 1);
     const y1 = Math.min(side - 1, Math.ceil((H - oy) / cs) + 1);
 
-    // Faint dotted paper.
-    g.fillStyle = 'rgb(43 45 66 / .13)';
-    const dot = Math.max(1, cs * 0.08);
-    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (!owner[y * side + x]) g.fillRect(ox + (x + 0.5) * cs - dot / 2, oy + (y + 0.5) * cs - dot / 2, dot, dot);
-
     // Land, in runs along each row.
     for (let y = y0; y <= y1; y++) {
       let x = x0;
@@ -305,6 +324,56 @@ export function createLandGrab(ctx: Ctx): View {
         x = e;
       }
     }
+
+    // Trails: one whole square per cell walked. The square the head is moving into is covered by the head.
+    for (const [i, t] of trails) {
+      if (!heads.has(i) || t.length < 2) continue;
+      const cells = new Set(t.slice(0, -1));
+      g.fillStyle = trailOf(i);
+      for (const c of cells) {
+        const x = c % side;
+        const y = (c - x) / side;
+        if (x < x0 || x > x1 || y < y0 || y > y1) continue;
+        g.fillRect(ox + x * cs, oy + y * cs, cs + 0.5, cs + 0.5);
+      }
+      // A darker rim around the trail so it reads apart from land of a similar colour.
+      g.beginPath();
+      for (const c of cells) {
+        const x = c % side;
+        const y = (c - x) / side;
+        if (x < x0 || x > x1 || y < y0 || y > y1) continue;
+        const L = ox + x * cs;
+        const T = oy + y * cs;
+        if (!cells.has(c - 1) || x === 0) (g.moveTo(L, T), g.lineTo(L, T + cs));
+        if (!cells.has(c + 1) || x === side - 1) (g.moveTo(L + cs, T), g.lineTo(L + cs, T + cs));
+        if (!cells.has(c - side)) (g.moveTo(L, T), g.lineTo(L + cs, T));
+        if (!cells.has(c + side)) (g.moveTo(L, T + cs), g.lineTo(L + cs, T + cs));
+      }
+      g.strokeStyle = headOf(i);
+      g.lineWidth = Math.max(1.5, cs * 0.1);
+      g.stroke();
+    }
+
+    // The grid: every cell is one square, the same size as a player.
+    g.beginPath();
+    const gx0 = ox + x0 * cs;
+    const gx1 = ox + (x1 + 1) * cs;
+    const gy0 = oy + y0 * cs;
+    const gy1 = oy + (y1 + 1) * cs;
+    for (let x = x0; x <= x1 + 1; x++) {
+      const px = Math.round(ox + x * cs) + 0.5;
+      g.moveTo(px, gy0);
+      g.lineTo(px, gy1);
+    }
+    for (let y = y0; y <= y1 + 1; y++) {
+      const py = Math.round(oy + y * cs) + 0.5;
+      g.moveTo(gx0, py);
+      g.lineTo(gx1, py);
+    }
+    g.strokeStyle = 'rgb(43 45 66 / .09)';
+    g.lineWidth = 1;
+    g.stroke();
+
     // Ink outline wherever two owners meet.
     g.beginPath();
     for (let y = y0; y <= y1; y++) {
@@ -328,40 +397,6 @@ export function createLandGrab(ctx: Ctx): View {
     g.lineWidth = 3;
     g.strokeRect(ox, oy, side * cs, side * cs);
 
-    // Trails: a marker line from the edge of the land to the head.
-    g.lineCap = 'round';
-    g.lineJoin = 'round';
-    for (const [i, t] of trails) {
-      const h = heads.get(i);
-      if (!h || !t.length) continue;
-      const pts: [number, number][] = [];
-      const first = t[0]!;
-      const fx = first % side;
-      const fy = (first - fx) / side;
-      for (const [dx, dy] of DIRS) {
-        const nx = fx + dx;
-        const ny = fy + dy;
-        if (nx >= 0 && ny >= 0 && nx < side && ny < side && owner[ny * side + nx] === i) {
-          pts.push([fx + 0.5 + dx / 2, fy + 0.5 + dy / 2]);
-          break;
-        }
-      }
-      for (let k = 0; k < t.length - 1; k++) {
-        const c = t[k]!;
-        const x = c % side;
-        pts.push([x + 0.5, (c - x) / side + 0.5]);
-      }
-      pts.push(at(h));
-      g.beginPath();
-      pts.forEach(([x, y], k) => (k ? g.lineTo(ox + x * cs, oy + y * cs) : g.moveTo(ox + x * cs, oy + y * cs)));
-      g.strokeStyle = INK;
-      g.lineWidth = cs * 0.55;
-      g.stroke();
-      g.strokeStyle = trailOf(i);
-      g.lineWidth = cs * 0.36;
-      g.stroke();
-    }
-
     // Heads, with names above.
     g.font = FONT;
     g.textAlign = 'center';
@@ -371,12 +406,14 @@ export function createLandGrab(ctx: Ctx): View {
       const px = ox + hx * cs;
       const py = oy + hy * cs;
       if (px < -cs * 4 || py < -cs * 4 || px > W + cs * 4 || py > H + cs * 4) continue;
-      const s = cs * 0.92;
+      // Exactly one cell, so it's always clear which square you're on.
+      const s = cs;
+      const lw = i === me() ? 3 : 2;
       g.beginPath();
-      g.roundRect(px - s / 2, py - s / 2, s, s, s * 0.28);
+      g.roundRect(px - s / 2 + lw / 2, py - s / 2 + lw / 2, s - lw, s - lw, s * 0.16);
       g.fillStyle = headOf(i);
       g.fill();
-      g.lineWidth = i === me() ? 3 : 2;
+      g.lineWidth = lw;
       g.strokeStyle = INK;
       g.stroke();
       // Eyes looking where it's going.
@@ -408,8 +445,7 @@ export function createLandGrab(ctx: Ctx): View {
   let hudAt = 0;
   function hud() {
     const now = performance.now();
-    // Kill feed fades out on its own.
-    feed = feed.filter((f) => now - f.at < 5000);
+    ageFeed(now);
     if (now - hudAt < 200) return;
     hudAt = now;
     const s = state;
@@ -429,7 +465,6 @@ export function createLandGrab(ctx: Ctx): View {
         return el('li', { className: r.i === me() ? 'me' : '' }, sw, el('span', { className: 'n', textContent: r.name }), el('span', { className: 'v', textContent: `${fmtPct(pct(counts[r.i]!, side))}%` }));
       }),
     );
-    hudFeed.replaceChildren(...feed.map((f) => el('li', { className: f.mine ? 'mine' : '', textContent: f.text })));
     if (s.phase === 'countdown') {
       const left = secondsLeft(ctx, s.endsAt);
       hudCenter.replaceChildren(el('div', { className: 'count', textContent: left > 0 ? String(left) : 'Go!' }), el('div', { className: 'tip', textContent: 'Swipe or use the arrow keys to steer' }));
@@ -530,7 +565,7 @@ export function createLandGrab(ctx: Ctx): View {
           { className: 'howto' },
           el('li', { textContent: 'You never stop moving. Steer with a swipe or the arrow keys.' }),
           el('li', { textContent: 'Leave your land to draw a trail, then come back: the whole loop becomes yours, even land other players held.' }),
-          el('li', { textContent: 'Run over someone’s trail to knock them out. Your own trail, the edge or a head-on crash out on open ground knocks you out too.' }),
+          el('li', { textContent: 'Run over someone’s trail to knock them out. Your own trail or a head-on crash out on open ground knocks you out too. The edge of the map just stops you until you turn.' }),
           el('li', { textContent: 'Knocked out? You lose your land and come back small. Most land when the clock runs out wins.' }),
         ),
       );

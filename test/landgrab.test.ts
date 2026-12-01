@@ -90,7 +90,7 @@ test('running over a trail knocks out its owner, who loses their land', () => {
   assert.equal(b.alive, true);
 });
 
-test('your own trail and the map edge knock you out', () => {
+test('your own trail knocks you out; the map edge just stops you', () => {
   const self = world([10, 10, RIGHT]);
   const a = self.s[0]!;
   go(self.e, a, RIGHT, 4);
@@ -101,10 +101,18 @@ test('your own trail and the map edge knock you out', () => {
   // One more step up lands on its own trail at (13,10).
   assert.deepEqual(go(self.e, a, UP, 1), [a.i, 0, Cause.Self]);
 
+  // Land is x/y 1–5. Heading left from (3,3) it steps out to x=0, then the edge holds it there.
   const wall = world([3, 3, LEFT]);
   const w = wall.s[0]!;
-  const out = go(wall.e, w, LEFT, 4);
-  assert.deepEqual(out, [w.i, 0, Cause.Wall]);
+  assert.deepEqual(go(wall.e, w, LEFT, 6), []);
+  assert.equal(w.alive, true);
+  assert.equal(w.x, 0);
+  // Turning gets it moving again, and it can still close the loop back into (2,5).
+  go(wall.e, w, DOWN, 3);
+  go(wall.e, w, RIGHT, 2);
+  go(wall.e, w, UP, 1);
+  assert.equal(w.trail.length, 0);
+  assert.ok(w.cells > 25);
 });
 
 test('head-on on open ground knocks out both; on your own land you survive', () => {
@@ -146,10 +154,24 @@ test('taking all of someone’s land knocks them out', () => {
   assert.ok(a.cells > 25 + 25);
 });
 
+test('walking into someone waiting at the edge on their own land knocks you out', () => {
+  // A sits against the left edge inside its land; B drives into it.
+  const { e, s } = world([2, 20, LEFT], [12, 20, LEFT]);
+  const [a, b] = [s[0]!, s[1]!];
+  let ko: number[] = [];
+  for (let k = 0; k < 12 && b.alive; k++) ko = ko.concat(e.step().d);
+  assert.equal(a.alive, true);
+  assert.equal(b.alive, false);
+  assert.deepEqual(ko, [b.i, a.i, Cause.HeadOn]);
+});
+
 test('knocked out players come back after a while', () => {
-  const { e, s } = world([3, 3, LEFT]);
+  const { e, s } = world([10, 10, RIGHT]);
   const a = s[0]!;
-  go(e, a, LEFT, 4);
+  go(e, a, RIGHT, 4);
+  go(e, a, DOWN, 2);
+  go(e, a, LEFT, 1);
+  go(e, a, UP, 2);
   assert.equal(a.alive, false);
   for (let k = 0; k < 30; k++) e.step();
   assert.equal(a.alive, true);

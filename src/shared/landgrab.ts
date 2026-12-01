@@ -43,6 +43,7 @@ export function validLandSettings(x: unknown): x is LandSettings {
 
 /** Why someone was knocked out. */
 export const Cause = {
+  /** No longer used: the edge stops you instead. Kept so the numbers don't shift. */
   Wall: 0,
   /** Someone ran over their trail. */
   Cut: 1,

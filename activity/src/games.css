@@ -596,7 +596,9 @@ button.mod-btn { color: var(--warn); }
 .lg-top .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lg-top .v { font-variant-numeric: tabular-nums; }
 .lg-feed { position: absolute; left: 8px; bottom: 8px; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; max-width: calc(100% - 140px); }
-.lg-feed li { background: rgb(255 253 246 / .85); border-radius: 8px; padding: 1px 8px; font-size: 13px; width: fit-content; animation: pop .2s ease-out; }
+.lg-feed li { background: rgb(255 253 246 / .85); border-radius: 8px; padding: 1px 8px; font-size: 13px; width: fit-content; animation: lg-in .25s ease-out; transition: opacity .35s ease, transform .35s ease; }
+.lg-feed li.gone { opacity: 0; transform: translateX(-8px); }
+@keyframes lg-in { from { opacity: 0; transform: translateX(-8px); } }
 .lg-feed li.mine { background: var(--hl-soft); border: 1.5px solid var(--ink); }
 .lg-center { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: flex-start; gap: 4px; text-align: center; padding: 132px 16px 16px; }
 .lg-center.show { display: flex; }

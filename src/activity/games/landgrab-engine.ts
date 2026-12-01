@@ -143,8 +143,9 @@ export class LandEngine {
       }
     }
 
-    // Where everyone wants to go.
+    // Where everyone wants to go. The map edge doesn't knock you out: you wait against it until you turn.
     const next = new Map<Snake, number>();
+    const blocked: Snake[] = [];
     const doomed = new Map<Snake, { by: number; cause: Cause }>();
     const doom = (s: Snake, by: number, cause: Cause) => {
       if (!doomed.has(s)) doomed.set(s, { by, cause });
@@ -153,7 +154,7 @@ export class LandEngine {
       const [dx, dy] = DIRS[s.dir]!;
       const x = s.x + dx;
       const y = s.y + dy;
-      if (x < 0 || y < 0 || x >= this.side || y >= this.side) doom(s, 0, Cause.Wall);
+      if (x < 0 || y < 0 || x >= this.side || y >= this.side) blocked.push(s);
       else next.set(s, y * this.side + x);
     }
     // Running over a trail (as it was before this tick) knocks out its owner.
@@ -164,8 +165,13 @@ export class LandEngine {
       else doom(this.snakes.get(t)!, s.i, Cause.Cut);
     }
     // Head-on: whoever is on their own land survives; otherwise everyone involved is out.
+    // Someone waiting at the edge counts as being where they stand.
     const at = new Map<number, Snake[]>();
     for (const [s, c] of next) at.set(c, [...(at.get(c) ?? []), s]);
+    for (const s of blocked) {
+      const c = s.y * this.side + s.x;
+      at.set(c, [...(at.get(c) ?? []), s]);
+    }
     for (const [c, group] of at) {
       if (group.length < 2) continue;
       const home = group.filter((s) => this.owner[c] === s.i);
