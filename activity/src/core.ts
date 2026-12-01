@@ -272,7 +272,11 @@ export function swapKeepScroll(parent: HTMLElement, ...children: (Node | string)
   for (const n of parent.querySelectorAll<HTMLElement>('*')) if (n.scrollTop) saved.set(key(n), n.scrollTop);
   const sameScreen = parent.firstElementChild ? key(parent.firstElementChild) : null;
   parent.replaceChildren(...children);
-  if (!saved.size || !parent.firstElementChild || key(parent.firstElementChild) !== sameScreen) return;
+  const first = parent.firstElementChild as HTMLElement | null;
+  if (!first || key(first) !== sameScreen) return;
+  // Same screen redrawn (e.g. a setting changed): don't replay the cards' pop-in animation.
+  for (const n of [first, ...first.querySelectorAll<HTMLElement>('.card')]) n.style.animation = 'none';
+  if (!saved.size) return;
   if (saved.has('')) parent.scrollTop = saved.get('')!;
   for (const n of parent.querySelectorAll<HTMLElement>('*')) {
     const top = saved.get(key(n));
