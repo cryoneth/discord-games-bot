@@ -1,5 +1,4 @@
 import { icon } from '../icons';
-import { MAX_CHAT_LENGTH } from '../../../src/shared/protocol';
 import {
   DEFAULT_TC,
   REASON_TEXT,
@@ -16,7 +15,7 @@ import {
   type TourneySettings,
   type TourneyView,
 } from '../../../src/shared/chess';
-import { button, chips, el, renderPlayers, settingRow, shell, type Ctx, type Shell, type View } from '../core';
+import { button, chips, chatToast, el, renderPlayers, settingRow, shell, type Ctx, type Shell, type View } from '../core';
 
 // Solid glyphs for both colours (styled white or black); U+FE0E keeps them from turning into emoji.
 const GLYPH: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
@@ -569,7 +568,7 @@ export function createChess(ctx: Ctx): View {
 
   return {
     mount(root) {
-      ui = shell(root, 'Chat', (text) => ctx.send({ t: 'chat', text: text.slice(0, MAX_CHAT_LENGTH) }), 'chess');
+      ui = shell(root, 'chess');
       ui.stage.replaceChildren(el('div', { className: 'chess-lobby' }, el('h1', { textContent: 'Joining…' })));
       ctx.setPlaying(false);
       ticker = window.setInterval(tick, 100);
@@ -603,7 +602,7 @@ export function createChess(ctx: Ctx): View {
           break;
         }
         case 'chat':
-          ui.chat.add(m.kind, m.text, m.name);
+          chatToast(m);
           break;
       }
     },

@@ -197,7 +197,7 @@ export function createForbidden(ctx: Ctx): View {
     );
     const me = meP();
     const describing = s.phase === 'turn' && s.describerId === ctx.me();
-    ui.chat.setInput(describing ? 'Use the clue box instead' : s.phase === 'turn' && me?.team === s.activeTeam ? 'Type your guess…' : 'Say something…', !describing);
+    ui.chat?.setInput(describing ? 'Use the clue box instead' : s.phase === 'turn' && me?.team === s.activeTeam ? 'Type your guess…' : 'Say something…', !describing);
     if (!active) lobby(s);
     else live(s);
     tick();
@@ -210,7 +210,7 @@ export function createForbidden(ctx: Ctx): View {
 
   return {
     mount(root) {
-      ui = shell(root, 'Guesses & chat', (text) => ctx.send({ t: 'chat', text: text.slice(0, MAX_CHAT_LENGTH) }), 'forbidden');
+      ui = shell(root, 'forbidden', { title: 'Guesses & chat', onSend: (text) => ctx.send({ t: 'chat', text: text.slice(0, MAX_CHAT_LENGTH) }) });
       stageCard(ui.stage, el('h1', { textContent: 'Joining…' }));
       ticker = window.setInterval(tick, 250);
     },
@@ -228,7 +228,7 @@ export function createForbidden(ctx: Ctx): View {
       } else if (m.t === 'clue') {
         clues.push(m.text);
         if (state) render();
-      } else if (m.t === 'chat') ui.chat.add(m.kind, m.text, m.name);
+      } else if (m.t === 'chat') ui.chat?.add(m.kind, m.text, m.name);
     },
   };
 }

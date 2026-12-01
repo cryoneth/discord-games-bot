@@ -197,7 +197,7 @@ export class Chat {
   }
 }
 
-// ── Standard table layout: top bar, players, stage, chat ───────────────────
+// ── Standard table layout: top bar, players, stage, optional chat ─────────
 
 export interface Shell {
   status: HTMLElement;
@@ -206,26 +206,78 @@ export interface Shell {
   players: HTMLOListElement;
   playersTitle: HTMLElement;
   stage: HTMLElement;
-  chat: Chat;
+  /** Only games where typing is part of play (guessing) get a chat panel. */
+  chat: Chat | null;
 }
 
-export function shell(root: HTMLElement, chatTitle: string, onChat: (text: string) => void, className = ''): Shell {
+export function shell(root: HTMLElement, className = '', chatOpts?: { title: string; onSend: (text: string) => void }): Shell {
   const status = el('div', { className: 'pill' });
   const center = el('div', { className: 'hint' });
   const timer = el('div', { className: 'pill timer' });
   const players = el('ol', { className: 'plist' });
   const playersTitle = el('h2', { textContent: 'Players' });
   const stage = el('section', { className: 'stage table-stage' });
-  const chat = new Chat(chatTitle, onChat);
+  const chat = chatOpts ? new Chat(chatOpts.title, chatOpts.onSend) : null;
   root.replaceChildren(
     el(
       'div',
       { className: `app ${className}` },
       el('header', { className: 'topbar' }, topLeft(status), center, timer),
-      el('main', { className: 'layout' }, el('aside', { className: 'panel players' }, playersTitle, players), stage, chat.root),
+      el('main', { className: `layout${chat ? '' : ' no-chat'}` }, el('aside', { className: 'panel players' }, playersTitle, players), stage, chat?.root),
     ),
   );
   return { status, center, timer, players, playersTitle, stage, chat };
+}
+
+// ── Toasts ─────────────────────────────────────────────────────────────────
+
+let toastStack: HTMLElement | null = null;
+
+/** Brief message over everything; several stack instead of overlapping. */
+export function toast(text: string, ms = 4000) {
+  if (!toastStack?.isConnected) {
+    toastStack = el('div', { className: 'toasts' });
+    document.body.append(toastStack);
+  }
+  const t = el('div', { className: 'toast', role: 'status' }, ...rich(text));
+  toastStack.append(t);
+  while (toastStack.children.length > 3) toastStack.firstChild?.remove();
+  setTimeout(() => t.remove(), ms);
+}
+
+/**
+ * Server chat lines for games without a chat panel: announcements and private
+ * notes (errors, "slow down") show as toasts; join/leave noise and other
+ * players' messages are dropped.
+ */
+export function chatToast(m: Record<string, any>) {
+  if (typeof m.text !== 'string' || m.name || (m.kind !== 'private' && m.kind !== 'system' && m.kind !== 'correct')) return;
+  if (m.kind !== 'private' && / (joined|left)\.$/.test(m.text)) return;
+  toast(m.text, m.kind === 'private' ? 4000 : 3000);
+}
+
+// ── Re-rendering without jumping ───────────────────────────────────────────
+
+/**
+ * Replace a container's children while keeping the scroll position of the
+ * container and of any scroll areas inside it. Every settings tap re-renders
+ * the lobby; without this, phones jump back to the top each time.
+ * Positions are only restored onto the same screen (same class and heading),
+ * so moving to a different screen still starts at the top.
+ */
+export function swapKeepScroll(parent: HTMLElement, ...children: (Node | string)[]) {
+  const key = (n: Element) => `${n.className}|${n.querySelector('h1, h2')?.textContent ?? ''}`;
+  const saved = new Map<string, number>();
+  if (parent.scrollTop) saved.set('', parent.scrollTop);
+  for (const n of parent.querySelectorAll<HTMLElement>('*')) if (n.scrollTop) saved.set(key(n), n.scrollTop);
+  const sameScreen = parent.firstElementChild ? key(parent.firstElementChild) : null;
+  parent.replaceChildren(...children);
+  if (!saved.size || !parent.firstElementChild || key(parent.firstElementChild) !== sameScreen) return;
+  if (saved.has('')) parent.scrollTop = saved.get('')!;
+  for (const n of parent.querySelectorAll<HTMLElement>('*')) {
+    const top = saved.get(key(n));
+    if (top) n.scrollTop = top;
+  }
 }
 
 /** Left cell of a top bar: the status pill plus a slot the hub fills with the host's End game button. */
@@ -258,7 +310,7 @@ export function startFooter(opts: { isHost: boolean; connected: number; min: num
 /** A centered card inside the stage. */
 export function stageCard(stage: HTMLElement, ...children: (Node | null | false)[]) {
   const c = card(...children);
-  stage.replaceChildren(el('div', { className: 'stage-center' }, c));
+  swapKeepScroll(stage, el('div', { className: 'stage-center' }, c));
   return c;
 }
 

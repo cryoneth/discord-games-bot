@@ -1,5 +1,4 @@
 import { icon, rich } from '../icons';
-import { MAX_CHAT_LENGTH } from '../../../src/shared/protocol';
 import {
   QUESTION_SECONDS,
   QUIZ_LIMITS,
@@ -9,7 +8,7 @@ import {
   type QuizStateMessage,
   type QuizSummary,
 } from '../../../src/shared/quiz';
-import { avatar, button, chips, el, podium, renderPlayers, secondsLeft, setTimer, shell, stageCard, startFooter, waiting, type Ctx, type Shell, type View } from '../core';
+import { avatar, button, chips, chatToast, el, podium, renderPlayers, secondsLeft, setTimer, shell, stageCard, startFooter, waiting, type Ctx, type Shell, type View } from '../core';
 
 const SHAPES = ['▲', '◆', '●', '■'];
 
@@ -333,7 +332,7 @@ export function createQuiz(ctx: Ctx): View {
   return {
     mount(r) {
       root = r;
-      ui = shell(root, 'Chat', (text) => ctx.send({ t: 'chat', text: text.slice(0, MAX_CHAT_LENGTH) }), 'quiz');
+      ui = shell(root, 'quiz');
       stageCard(ui.stage, el('h1', { textContent: 'Joining…' }));
       ticker = window.setInterval(tick, 250);
       ctx.send({ t: 'list' });
@@ -370,7 +369,7 @@ export function createQuiz(ctx: Ctx): View {
             editorError = m.text.startsWith('Saved') ? '' : m.text;
             renderEditor();
           }
-          ui.chat.add(m.kind, m.text, m.name);
+          chatToast(m);
           break;
       }
     },

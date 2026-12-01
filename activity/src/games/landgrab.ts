@@ -1,5 +1,4 @@
 import { icon } from '../icons';
-import { MAX_CHAT_LENGTH } from '../../../src/shared/protocol';
 import {
   Cause,
   decodeRle,
@@ -16,7 +15,7 @@ import {
   type LandTickMessage,
   type RosterEntry,
 } from '../../../src/shared/landgrab';
-import { chips, el, podium, renderPlayers, secondsLeft, setTimer, settingRow, shell, stageCard, startFooter, type Ctx, type Shell, type View } from '../core';
+import { chips, chatToast, el, podium, renderPlayers, secondsLeft, setTimer, settingRow, shell, stageCard, startFooter, type Ctx, type Shell, type View } from '../core';
 
 const INK = '#2b2d42';
 const PAPER = '#fffdf6';
@@ -721,7 +720,7 @@ export function createLandGrab(ctx: Ctx): View {
 
   return {
     mount(root) {
-      ui = shell(root, 'Chat', (text) => ctx.send({ t: 'chat', text: text.slice(0, MAX_CHAT_LENGTH) }), 'land');
+      ui = shell(root, 'land');
       appEl = root.querySelector('.app');
       stageCard(ui.stage, el('h1', { textContent: 'Joining…' }));
       ticker = window.setInterval(tickTimer, 250);
@@ -749,7 +748,7 @@ export function createLandGrab(ctx: Ctx): View {
           for (const r of (m as unknown as LandRosterMessage).roster) roster.set(r.i, r);
           break;
         case 'chat':
-          ui.chat.add(m.kind, m.text, m.name);
+          chatToast(m);
           break;
       }
     },

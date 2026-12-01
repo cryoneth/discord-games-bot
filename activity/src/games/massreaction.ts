@@ -1,7 +1,6 @@
 import { icon } from '../icons';
-import { MAX_CHAT_LENGTH } from '../../../src/shared/protocol';
 import { CUT_LABELS, MASS_OPTIONS, type MassPlayerView, type MassStateMessage, type TapStatus } from '../../../src/shared/massreaction';
-import { chips, el, podium, renderPlayers, secondsLeft, setTimer, settingRow, shell, stageCard, startFooter, type Ctx, type Shell, type View } from '../core';
+import { chips, chatToast, el, podium, renderPlayers, secondsLeft, setTimer, settingRow, shell, stageCard, startFooter, type Ctx, type Shell, type View } from '../core';
 
 const STATUS_TEXT: Record<TapStatus, string> = { safe: 'Safe!', slow: 'Too slow', early: 'False start', missed: 'Missed it' };
 
@@ -198,7 +197,7 @@ export function createMassReaction(ctx: Ctx): View {
 
   return {
     mount(root) {
-      ui = shell(root, 'Chat', (text) => ctx.send({ t: 'chat', text: text.slice(0, MAX_CHAT_LENGTH) }), 'mass');
+      ui = shell(root, 'mass');
       stageCard(ui.stage, el('h1', { textContent: 'Joining…' }));
       ticker = window.setInterval(tick, 250);
       window.addEventListener('keydown', onKey);
@@ -237,7 +236,7 @@ export function createMassReaction(ctx: Ctx): View {
           }
           break;
         case 'chat':
-          ui.chat.add(m.kind, m.text, m.name);
+          chatToast(m);
           break;
       }
     },

@@ -208,7 +208,6 @@ button.next { align-self: center; }
 .tag { font-size: 10px; font-weight: 800; border-radius: 6px; padding: 2px 5px; }
 .tag.long { background: color-mix(in srgb, var(--up) 30%, transparent); color: var(--good-text); }
 .tag.short { background: color-mix(in srgb, var(--down) 30%, transparent); color: var(--bad-text); }
-.leaderboard .chat { padding: 0; background: none; flex: 1; min-height: 0; margin-top: 6px; }
 .chart-panel { gap: 8px; }
 .chart-wrap { flex: 1; min-height: 0; position: relative; }
 canvas.chart { position: absolute; inset: 0; width: 100%; height: 100%; background: none; border-radius: 0; }
@@ -286,7 +285,8 @@ button.end-game[data-armed] { background: var(--bad); color: #fff; }
 .end-slot { display: flex; gap: 6px; }
 button.mod-btn { color: var(--warn); }
 
-.toast { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); z-index: 20; max-width: calc(100vw - 32px); background: var(--panel-2); color: var(--text); border: 1px solid rgb(255 255 255 / .15); border-radius: 10px; padding: 10px 16px; font-weight: 600; box-shadow: 0 6px 24px rgb(0 0 0 / .4); pointer-events: none; }
+.toasts { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); z-index: 20; width: max-content; max-width: calc(100vw - 32px); display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
+.toast { max-width: 100%; text-align: center; animation: pop .2s ease-out; background: var(--panel-2); color: var(--text); border: 1px solid rgb(255 255 255 / .15); border-radius: 10px; padding: 10px 16px; font-weight: 600; box-shadow: 0 6px 24px rgb(0 0 0 / .4); pointer-events: none; }
 
 /* ── Phones ─────────────────────────────────────────────────────────────── */
 @media (max-width: 800px) {
@@ -317,6 +317,8 @@ button.mod-btn { color: var(--warn); }
   .table-stage .card { padding: 14px 12px; border: 0; box-shadow: none; }
   .layout > .chat { padding: 8px; }
   .layout > .chat h2 { display: none; }
+  /* Games without chat give its row to the stage. */
+  .app .layout.no-chat { grid-template-rows: auto minmax(0, 1fr); }
 
   /* Picker: compact tiles. */
   .picker-head h1 { font-size: 22px; }
@@ -350,6 +352,7 @@ button.mod-btn { color: var(--warn); }
   .topbar .pill { padding: 4px 10px; font-size: 13px; }
   .hint { font-size: 18px; }
   .layout { grid-template-columns: 150px minmax(0, 1fr) 190px; gap: 6px; }
+  .app .layout.no-chat { grid-template-columns: 150px minmax(0, 1fr); grid-template-rows: none; }
   .panel { padding: 6px; }
   .panel h2 { display: none; }
   .plist li { padding: 3px 6px; gap: 6px; }
@@ -445,8 +448,7 @@ button.mod-btn { color: var(--warn); }
 .ticket .tpsl { display: flex; flex-direction: column; gap: 8px; }
 .ticket button.primary { font-size: 18px; padding: 10px 16px; }
 
-/* Leaderboard keeps to the top part of its column; chat gets the rest. */
-.leaderboard .board-sec { display: flex; flex-direction: column; max-height: 45%; min-height: 0; flex: none; }
+.leaderboard .board-sec { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .board-sec .board-list { max-height: none; }
 
 /* Phone-only parts stay out of the way on wide screens. */
@@ -481,15 +483,11 @@ button.mod-btn { color: var(--warn); }
   /* The active tab's panel takes the remaining height and scrolls. */
   .market-grid .trade, .market-grid .leaderboard { order: 3; flex: 1 1 0; min-height: 0; overflow-y: auto; }
   .market-grid[data-tab='pos'] .leaderboard, .market-grid[data-tab='vaults'] .leaderboard,
-  .market-grid[data-tab='board'] .trade, .market-grid[data-tab='chat'] .trade { display: none; }
+  .market-grid[data-tab='board'] .trade { display: none; }
   .market-grid[data-tab='pos'] .vaults { display: none; }
   .market-grid[data-tab='vaults'] .position, .market-grid[data-tab='vaults'] .no-pos { display: none; }
-  .market-grid[data-tab='board'] .leaderboard .chat { display: none; }
-  .market-grid[data-tab='chat'] .board-sec { display: none; }
   .leaderboard .board-sec { max-height: none; }
   .board-list { max-height: none; }
-  .leaderboard .chat { margin-top: 0; }
-  .leaderboard .chat h2 { display: none; }
 
   .no-pos { display: flex; flex-direction: column; gap: 4px; align-items: center; text-align: center; padding: 14px 10px; color: var(--muted); font-size: 13px; border: 2px dashed rgb(43 45 66 / .25); border-radius: var(--wob-lg); }
   .no-pos strong { font-family: var(--hand); font-size: 17px; color: var(--ink); }
@@ -569,7 +567,7 @@ button.mod-btn { color: var(--warn); }
 .app {
   padding: calc(var(--app-pad) + var(--sait)) calc(var(--app-pad) + var(--sair)) calc(var(--app-pad) + var(--saib)) calc(var(--app-pad) + var(--sail));
 }
-.toast { top: calc(16px + var(--sait)); }
+.toasts { top: calc(16px + var(--sait)); }
 
 /* ── Land Grab ──────────────────────────────────────────────────────────── */
 
@@ -618,14 +616,9 @@ button.mod-btn { color: var(--warn); }
 .lg-mine { margin: 0; color: var(--muted); text-align: center; }
 
 @media (max-width: 800px) {
-  /* While playing on a phone the map gets the room the chat would take. */
-  .app.land.live .layout { grid-template-rows: auto minmax(0, 1fr); }
-  .app.land.live .layout > .chat { display: none; }
   .lg-mini { width: 84px; height: 84px; }
   .lg-me .big { font-size: 20px; }
   .lg-top { font-size: 12px; min-width: 110px; }
 }
 @media (max-height: 500px) and (orientation: landscape) {
-  .app.land.live .layout { grid-template-columns: 150px minmax(0, 1fr); }
-  .app.land.live .layout > .chat { display: none; }
 }

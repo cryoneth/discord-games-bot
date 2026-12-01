@@ -244,7 +244,7 @@ button.side.short.active { background: color-mix(in srgb, var(--down) 30%, #fff)
 .hint { font-family: var(--hand); font-weight: 700; font-size: 30px; letter-spacing: 4px; }
 .quiz-row.selected { background: var(--hl-soft); border-color: var(--ink); }
 /* Panels nested inside panels don't get a second frame. */
-.panel .panel, .leaderboard .chat { border: 0; box-shadow: none; border-radius: 0; background: none; }
+.panel .panel { border: 0; box-shadow: none; border-radius: 0; background: none; }
 
 /* ── Hand-drawn icons (icons.ts) ───────────────────────────────────────── */
 

@@ -121,7 +121,6 @@ button.promo-pick.w { color: #fffdf6; -webkit-text-stroke: 1.2px #2b2d42; paint-
 
 /* ── Phones ─────────────────────────────────────────────────────────────── */
 @media (max-width: 800px) {
-  .app.chess .layout { grid-template-rows: auto minmax(0, 1fr) 120px; }
   .app.chess .table-stage { padding: 6px; }
   .chess-play { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
   .cp-board-area { container-type: normal; display: block; flex: none; }

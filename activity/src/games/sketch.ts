@@ -14,7 +14,7 @@ import {
   type StateMessage,
   type StrokeChunk,
 } from '../../../src/shared/sketch';
-import { avatar, card, Chat, chips, el, podium, renderPlayers, topLeft, waiting, type Ctx, type View } from '../core';
+import { avatar, card, Chat, chips, el, podium, renderPlayers, swapKeepScroll, topLeft, waiting, type Ctx, type View } from '../core';
 
 export function createSketch(ctx: Ctx): View {
   const timers: number[] = [];
@@ -46,7 +46,7 @@ export function createSketch(ctx: Ctx): View {
   function showOverlay(...children: Node[]) {
     const first = children[0];
     const wrapped = first instanceof HTMLElement && first.classList.contains('card') ? children : [card(...children)];
-    overlay.replaceChildren(...wrapped);
+    swapKeepScroll(overlay, ...wrapped);
     overlay.classList.remove('peek');
     overlay.classList.remove('hidden');
   }

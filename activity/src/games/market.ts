@@ -13,9 +13,8 @@ import {
   type TickMessage,
   type Vault,
 } from '../../../src/shared/market';
-import { MAX_CHAT_LENGTH } from '../../../src/shared/protocol';
 import { icon, rich } from '../icons';
-import { avatar, button, card, Chat, chips, el, money, podium, settingRow, startFooter, topLeft, type Ctx, type View } from '../core';
+import { avatar, button, card, chatToast, chips, el, money, podium, settingRow, startFooter, swapKeepScroll, topLeft, type Ctx, type View } from '../core';
 
 const pct = (n: number, d = 1) => `${n >= 0 ? '+' : '−'}${Math.abs(n * 100).toFixed(d)}%`;
 const px = (n: number) => n.toFixed(n >= 100 ? 2 : 3);
@@ -44,7 +43,7 @@ export function lessons(r: MarketResult): string[] {
 /** Phone held upright: the trading screen becomes chart + tabs + a sticky Long/Short bar, with the order ticket in a bottom sheet. Keep in sync with games.css. */
 const PHONE = '(max-width: 800px) and (min-height: 501px)';
 
-type Tab = 'pos' | 'board' | 'chat' | 'vaults';
+type Tab = 'pos' | 'board' | 'vaults';
 
 /** Shown in the lobby and on the results screen. */
 function disclaimer() {
@@ -77,7 +76,6 @@ export function createMarket(ctx: Ctx): View {
 
   // Phone-only UI state.
   let tab: Tab = 'pos';
-  let unread = 0;
   let sheetOpen = false;
 
   // Persistent elements.
@@ -95,15 +93,13 @@ export function createMarket(ctx: Ctx): View {
   const ticketEl = el('div', { className: 'ticket' });
   const vaultsEl = el('div', { className: 'vaults' });
   const closeBtn = button('Close position', () => ctx.send({ t: 'close' }), 'danger wide');
-  const chat = new Chat('Trading floor', (text) => ctx.send({ t: 'chat', text: text.slice(0, MAX_CHAT_LENGTH) }));
   const playMoneyEl = el('p', { className: 'play-money', textContent: 'Play money and invented news. Real markets with real money are far riskier than this game.' });
   const tradeEl = el('aside', { className: 'panel trade' }, accountEl, positionEl, noPosEl, ticketEl, vaultsEl, playMoneyEl);
 
   // Phone tabs under the chart.
   const tabBtns = new Map<Tab, HTMLButtonElement>();
   const boardTabLabel = el('span', { textContent: 'Board' });
-  const chatBadge = el('span', { className: 'badge hidden' });
-  const tabLabels: Record<Tab, (Node | string)[]> = { pos: ['Position'], board: [boardTabLabel], chat: ['Chat', chatBadge], vaults: ['Vaults'] };
+  const tabLabels: Record<Tab, (Node | string)[]> = { pos: ['Position'], board: [boardTabLabel], vaults: ['Vaults'] };
   const tabsEl = el(
     'nav',
     { className: 'm-tabs' },
@@ -141,7 +137,7 @@ export function createMarket(ctx: Ctx): View {
   const gameEl = el(
     'main',
     { className: 'market-grid' },
-    el('aside', { className: 'panel leaderboard' }, el('div', { className: 'board-sec' }, el('h2', { textContent: 'Leaderboard' }), boardEl), chat.root),
+    el('aside', { className: 'panel leaderboard' }, el('div', { className: 'board-sec' }, el('h2', { textContent: 'Leaderboard' }), boardEl)),
     el('section', { className: 'panel chart-panel' }, stripEl, el('div', { className: 'chart-wrap' }, canvas), newsEl),
     tabsEl,
     tradeEl,
@@ -152,10 +148,6 @@ export function createMarket(ctx: Ctx): View {
     tab = t;
     gameEl.dataset.tab = t;
     for (const [k, b] of tabBtns) b.classList.toggle('active', k === t);
-    if (t === 'chat') {
-      unread = 0;
-      chatBadge.classList.add('hidden');
-    }
   }
 
   function openSheet(s: Side) {
@@ -261,7 +253,7 @@ export function createMarket(ctx: Ctx): View {
       }),
       disclaimer(),
     );
-    lobbyEl.replaceChildren(card(...parts));
+    swapKeepScroll(lobbyEl, card(...parts));
   }
 
   // ── Trading screen ───────────────────────────────────────────────────────
@@ -633,8 +625,6 @@ export function createMarket(ctx: Ctx): View {
             news = [];
             tick = null;
             lastVaultKey = '';
-            unread = 0;
-            chatBadge.classList.add('hidden');
             setTab('pos');
           }
           render();
@@ -663,12 +653,7 @@ export function createMarket(ctx: Ctx): View {
           renderNews();
           break;
         case 'chat':
-          chat.add(m.kind, m.text, m.name);
-          if (phone.matches && tab !== 'chat' && m.kind !== 'system') {
-            unread++;
-            chatBadge.textContent = unread > 9 ? '9+' : String(unread);
-            chatBadge.classList.remove('hidden');
-          }
+          chatToast(m);
           break;
       }
     },

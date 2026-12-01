@@ -1,5 +1,4 @@
 import { icon, rich } from '../icons';
-import { MAX_CHAT_LENGTH } from '../../../src/shared/protocol';
 import {
   DECK_LABELS,
   MAX_CLUE_LENGTH,
@@ -9,7 +8,7 @@ import {
   type OddSettings,
   type OddStateMessage,
 } from '../../../src/shared/oddoneout';
-import { avatar, button, chips, el, podium, renderPlayers, secondsLeft, setTimer, settingRow, shell, stageCard, startFooter, waiting, type Ctx, type Shell, type View } from '../core';
+import { avatar, button, chips, chatToast, el, podium, renderPlayers, secondsLeft, setTimer, settingRow, shell, stageCard, startFooter, waiting, type Ctx, type Shell, type View } from '../core';
 
 export function createOddOneOut(ctx: Ctx): View {
   let ui: Shell;
@@ -134,7 +133,7 @@ export function createOddOneOut(ctx: Ctx): View {
       children.push(
         el('div', { className: 'phase-title' }, ...rich(`🗳️ Who has a different word? · ${voters.filter((p) => p.voted).length}/${voters.length} voted`)),
         clueBoard(s, true),
-        el('p', { className: 'sub', textContent: 'Talk it over in voice or chat. You can change your vote until time runs out.' }),
+        el('p', { className: 'sub', textContent: 'Talk it over in voice. You can change your vote until time runs out.' }),
       );
     } else if (s.phase === 'guess') {
       const mine = s.guesserId === ctx.me();
@@ -210,7 +209,7 @@ export function createOddOneOut(ctx: Ctx): View {
 
   return {
     mount(root) {
-      ui = shell(root, 'Discussion', (text) => ctx.send({ t: 'chat', text: text.slice(0, MAX_CHAT_LENGTH) }), 'odd');
+      ui = shell(root, 'odd');
       stageCard(ui.stage, el('h1', { textContent: 'Joining…' }));
       ticker = window.setInterval(tick, 250);
     },
@@ -222,7 +221,7 @@ export function createOddOneOut(ctx: Ctx): View {
         state = m as OddStateMessage;
         ctx.setClock(state.now);
         render();
-      } else if (m.t === 'chat') ui.chat.add(m.kind, m.text, m.name);
+      } else if (m.t === 'chat') chatToast(m);
     },
   };
 }

@@ -1,6 +1,6 @@
 import { DiscordSDK } from '@discord/embedded-app-sdk';
 import { GAMES, JUST_FOR_FUN, type ClientMessage, type GameId, type HubPlayer, type ServerMessage } from '../../src/shared/protocol';
-import { button, card, el, renderPlayers, waiting, type Ctx, type View } from './core';
+import { button, card, el, renderPlayers, swapKeepScroll, toast, waiting, type Ctx, type View } from './core';
 import { icon, type IconName } from './icons';
 import { createChess } from './games/chess';
 import { createForbidden } from './games/forbidden';
@@ -94,13 +94,6 @@ const syncEndButton = () => {
   if (left && left.firstChild !== backButton) left.prepend(backButton);
 };
 
-/** Brief message over everything (e.g. a moderator stopped the game). */
-function toast(text: string) {
-  const t = el('div', { className: 'toast', role: 'status', textContent: text });
-  document.body.append(t);
-  setTimeout(() => t.remove(), 4000);
-}
-
 const send = (msg: ClientMessage) => {
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
 };
@@ -157,7 +150,8 @@ function renderPicker() {
       return b;
     }),
   );
-  app.replaceChildren(
+  swapKeepScroll(
+    app,
     el(
       'div',
       { className: 'app picker' },
