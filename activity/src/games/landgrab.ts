@@ -79,6 +79,7 @@ export function createLandGrab(ctx: Ctx): View {
   let myDeath: { text: string } | null = null;
   let camX = 0;
   let camY = 0;
+  const fx = createFx();
 
   // Live view elements (built once per game).
   let live: HTMLElement | null = null;
@@ -144,6 +145,7 @@ export function createLandGrab(ctx: Ctx): View {
       clearFeed();
     }
     myDeath = null;
+    fx.clear();
     miniBase.width = side;
     miniBase.height = side;
     miniImg = mbg.createImageData(side, side);
@@ -160,11 +162,39 @@ export function createLandGrab(ctx: Ctx): View {
 
   function onTick(m: LandTickMessage) {
     if (!side) return;
-    for (let k = 0; k + 1 < m.o.length; k += 2) setCell(m.o[k]!, m.o[k + 1]!);
+    // Land that knocked-out players leave behind, so it can crumble away instead of vanishing.
+    const victims = new Map<number, number[]>();
+    for (let k = 0; k + 2 < m.d.length; k += 3) victims.set(m.d[k]!, []);
+    for (let k = 0; k + 1 < m.o.length; k += 2) {
+      const c = m.o[k]!;
+      const was = owner[c]!;
+      if (m.o[k + 1] === 0 && victims.has(was)) victims.get(was)!.push(c);
+      setCell(c, m.o[k + 1]!);
+    }
+    const now = performance.now();
     for (let k = 0; k + 2 < m.d.length; k += 3) {
       const v = m.d[k]!;
       const by = m.d[k + 1]!;
       const cause = m.d[k + 2]!;
+      const h = heads.get(v);
+      if (h) {
+        // Where the killer struck: the trail square they ran over, or the victim's head.
+        let cut: [number, number] | null = null;
+        if (cause === Cause.Cut)
+          for (let j = 0; j + 3 < m.p.length; j += 4) if (m.p[j] === by) cut = [m.p[j + 1]!, m.p[j + 2]!];
+        fx.knockout(now, side, {
+          i: v,
+          x: h.x,
+          y: h.y,
+          d: h.d,
+          trail: trails.get(v) ?? [],
+          land: victims.get(v) ?? [],
+          cut,
+          by,
+          me: me(),
+          cause,
+        });
+      }
       trails.delete(v);
       heads.delete(v);
       deadUntil.set(v, m.k + LAND_RESPAWN_TICKS);
@@ -297,8 +327,10 @@ export function createLandGrab(ctx: Ctx): View {
       const h = lead !== undefined ? heads.get(lead) : undefined;
       if (h) [camX, camY] = at(h);
     }
-    const ox = W / 2 - camX * cs;
-    const oy = H / 2 - camY * cs;
+    const now = performance.now();
+    const [sx, sy] = fx.shake(now);
+    const ox = W / 2 - camX * cs + sx;
+    const oy = H / 2 - camY * cs + sy;
 
     g.fillStyle = OUTSIDE;
     g.fillRect(0, 0, W, H);
@@ -324,6 +356,9 @@ export function createLandGrab(ctx: Ctx): View {
         x = e;
       }
     }
+
+    const view = { g, ox, oy, cs, side, x0, y0, x1, y1, now, owner };
+    fx.drawUnder(view);
 
     // Trails: one whole square per cell walked. The square the head is moving into is covered by the head.
     for (const [i, t] of trails) {
@@ -409,6 +444,7 @@ export function createLandGrab(ctx: Ctx): View {
       // Exactly one cell, so it's always clear which square you're on.
       const s = cs;
       const lw = i === me() ? 3 : 2;
+      fx.drawGlow(view, i, px, py);
       g.beginPath();
       g.roundRect(px - s / 2 + lw / 2, py - s / 2 + lw / 2, s - lw, s - lw, s * 0.16);
       g.fillStyle = headOf(i);
@@ -439,6 +475,7 @@ export function createLandGrab(ctx: Ctx): View {
       g.fillStyle = INK;
       g.fillText(label, px, py - s / 2 - 2);
     }
+    fx.drawOver(view, W, H);
     hud();
   }
 
@@ -467,15 +504,36 @@ export function createLandGrab(ctx: Ctx): View {
     );
     if (s.phase === 'countdown') {
       const left = secondsLeft(ctx, s.endsAt);
-      hudCenter.replaceChildren(el('div', { className: 'count', textContent: left > 0 ? String(left) : 'Go!' }), el('div', { className: 'tip', textContent: 'Swipe or use the arrow keys to steer' }));
-      hudCenter.className = 'lg-center show';
+      center('count', left > 0 ? String(left) : 'Go!', 'Swipe or use the arrow keys to steer');
     } else if (myDeath && me()) {
       const until = deadUntil.get(me());
       const ticksLeft = until !== undefined ? until - tick - (now - lastTickAt) / LAND_TICK_MS : 0;
-      hudCenter.replaceChildren(el('div', { className: 'ko', textContent: myDeath.text }), el('div', { className: 'tip', textContent: ticksLeft > 0 ? `Back in ${Math.ceil((ticksLeft * LAND_TICK_MS) / 1000)}s with a fresh patch` : 'Back in a moment…' }));
-      hudCenter.className = 'lg-center show ko-wrap';
-    } else hudCenter.className = 'lg-center';
+      center('ko', myDeath.text, ticksLeft > 0 ? `Back in ${Math.ceil((ticksLeft * LAND_TICK_MS) / 1000)}s with a fresh patch` : 'Back in a moment…');
+    } else center(null, '', '');
     renderLiveList();
+  }
+
+  // The centre card is only rebuilt when its kind changes, so its pop-in animation plays once.
+  const centerBig = el('div');
+  const centerTip = el('div', { className: 'tip' });
+  let centerKind: string | null = null;
+  function center(kind: 'count' | 'ko' | null, big: string, tip: string) {
+    if (kind !== centerKind) {
+      centerKind = kind;
+      centerBig.className = kind ?? '';
+      hudCenter.replaceChildren(centerBig, centerTip);
+      hudCenter.className = kind ? `lg-center show${kind === 'ko' ? ' ko-wrap' : ''}` : 'lg-center';
+    }
+    if (centerBig.textContent !== big) {
+      centerBig.textContent = big;
+      // Each countdown number pops in again.
+      if (kind === 'count') {
+        centerBig.style.animation = 'none';
+        void centerBig.offsetWidth;
+        centerBig.style.animation = '';
+      }
+    }
+    if (centerTip.textContent !== tip) centerTip.textContent = tip;
   }
 
   function renderLiveList() {
@@ -672,4 +730,353 @@ export function createLandGrab(ctx: Ctx): View {
       }
     },
   };
+}
+
+// ── Knockout effects ───────────────────────────────────────────────────────
+
+interface FxView {
+  g: CanvasRenderingContext2D;
+  ox: number;
+  oy: number;
+  cs: number;
+  side: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  now: number;
+  owner: Uint8Array;
+}
+
+interface Knockout {
+  i: number;
+  x: number;
+  y: number;
+  d: number;
+  trail: number[];
+  /** Cells the player held, now empty. */
+  land: number[];
+  /** Trail square the killer ran over, for cuts. */
+  cut: [number, number] | null;
+  by: number;
+  me: number;
+  cause: number;
+}
+
+const easeOut = (t: number) => 1 - (1 - t) * (1 - t) * (1 - t);
+const easeIn = (t: number) => t * t;
+const clamp01 = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t);
+
+/**
+ * What happens on screen when someone is knocked out: their head bursts into confetti
+ * with a shockwave, the trail shatters outward from where it was cut, the land they held
+ * crumbles away square by square from where they fell, and the killer gets a "KO!".
+ * All positions are in map cells, so everything moves with the camera.
+ */
+function createFx() {
+  const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const LAND_MS = 520;
+  const SHARD_MS = 380;
+  const GHOST_MS = 560;
+  const RING_MS = 560;
+  const POP_MS = 1300;
+  const GLOW_MS = 600;
+  const GRAVITY = 7;
+
+  let crumbles: { i: number; cells: number[]; delays: Float32Array; at: number; end: number }[] = [];
+  let shards: { i: number; cells: number[]; delays: Float32Array; at: number; end: number }[] = [];
+  let ghosts: { i: number; x: number; y: number; d: number; at: number }[] = [];
+  let rings: { x: number; y: number; at: number; color: string; size: number; width: number }[] = [];
+  let parts: { x: number; y: number; vx: number; vy: number; rot: number; vr: number; size: number; color: string; at: number; life: number }[] = [];
+  let pops: { x: number; y: number; text: string; color: string; at: number; big: boolean }[] = [];
+  const glow = new Map<number, number>();
+  let shakeAt = 0;
+  let shakeAmp = 0;
+  let shakeMs = 0;
+  let flashAt = -1e9;
+
+  function burst(x: number, y: number, at: number, n: number, colors: string[], speed: number, delay = 0) {
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2 + Math.random() * 0.6;
+      const v = speed * (0.45 + Math.random() * 0.75);
+      parts.push({
+        x,
+        y,
+        vx: Math.cos(a) * v,
+        vy: Math.sin(a) * v - speed * 0.35,
+        rot: Math.random() * Math.PI,
+        vr: (Math.random() - 0.5) * 14,
+        size: 0.16 + Math.random() * 0.26,
+        color: colors[k % colors.length]!,
+        at: at + delay,
+        life: 650 + Math.random() * 500,
+      });
+    }
+  }
+
+  function knockout(now: number, side: number, k: Knockout) {
+    const hx = k.x + 0.5;
+    const hy = k.y + 0.5;
+    ghosts.push({ i: k.i, x: hx, y: hy, d: k.d, at: now });
+    rings.push({ x: hx, y: hy, at: now, color: headOf(k.i), size: 3.4, width: 0.4 });
+    rings.push({ x: hx, y: hy, at: now + 90, color: INK, size: 2.4, width: 0.12 });
+    burst(hx, hy, now, 26, [headOf(k.i), fillOf(k.i), trailOf(k.i), INK, '#fff'], 8);
+
+    // The trail breaks apart starting from where it was cut (or from the head).
+    if (k.trail.length) {
+      const cutCell = k.cut ? k.cut[1] * side + k.cut[0] : -1;
+      let from = k.trail.indexOf(cutCell);
+      if (from < 0) from = k.trail.length - 1;
+      const delays = new Float32Array(k.trail.length);
+      let end = 0;
+      k.trail.forEach((c, j) => {
+        delays[j] = Math.min(420, Math.abs(j - from) * 26);
+        end = Math.max(end, delays[j]!);
+        // A few flecks fly off the broken trail.
+        if (j % 2 === 0 && j < 60) burst((c % side) + 0.5, Math.floor(c / side) + 0.5, now, 2, [trailOf(k.i), headOf(k.i)], 3, delays[j]!);
+      });
+      shards.push({ i: k.i, cells: k.trail, delays, at: now, end: end + SHARD_MS });
+    }
+    if (k.cut) {
+      const [cx, cy] = [k.cut[0] + 0.5, k.cut[1] + 0.5];
+      rings.push({ x: cx, y: cy, at: now, color: headOf(k.by), size: 2, width: 0.25 });
+      burst(cx, cy, now, 10, ['#fff', headOf(k.by), INK], 6);
+    }
+
+    // The land crumbles away in a ripple from where they fell.
+    if (k.land.length) {
+      const delays = new Float32Array(k.land.length);
+      let end = 0;
+      k.land.forEach((c, j) => {
+        const dx = (c % side) + 0.5 - hx;
+        const dy = Math.floor(c / side) + 0.5 - hy;
+        delays[j] = Math.min(900, Math.sqrt(dx * dx + dy * dy) * 28 + Math.random() * 60);
+        end = Math.max(end, delays[j]!);
+      });
+      crumbles.push({ i: k.i, cells: k.land, delays, at: now, end: end + LAND_MS });
+    }
+
+    if (k.by) {
+      const text = k.by === k.me ? '+1 KO' : k.cause === Cause.Land ? 'Wiped out!' : 'KO!';
+      pops.push({ x: hx, y: hy - 1.2, text, color: headOf(k.by), at: now, big: k.by === k.me });
+      glow.set(k.by, now);
+    } else if (k.cause === Cause.Self) pops.push({ x: hx, y: hy - 1.2, text: 'Oops!', color: headOf(k.i), at: now, big: k.i === k.me });
+    if (k.i === k.me) {
+      flashAt = now;
+      shake(now, 11, 520);
+    } else if (k.by === k.me) shake(now, 5, 300);
+  }
+
+  function shake(now: number, amp: number, ms: number) {
+    if (reduceMotion) return;
+    shakeAt = now;
+    shakeAmp = amp;
+    shakeMs = ms;
+  }
+
+  function shakeOffset(now: number): [number, number] {
+    const t = (now - shakeAt) / shakeMs;
+    if (!shakeMs || t >= 1) return [0, 0];
+    const a = shakeAmp * (1 - t) * (1 - t);
+    return [Math.sin(now * 0.091) * a, Math.cos(now * 0.117) * a];
+  }
+
+  const visible = (v: FxView, c: number) => {
+    const x = c % v.side;
+    const y = (c - x) / v.side;
+    return x >= v.x0 && x <= v.x1 && y >= v.y0 && y <= v.y1;
+  };
+
+  /** Under trails and heads: crumbling land and shattering trails. */
+  function drawUnder(v: FxView) {
+    const { g, ox, oy, cs, now, side } = v;
+    crumbles = crumbles.filter((f) => now - f.at < f.end);
+    shards = shards.filter((f) => now - f.at < f.end);
+    for (const f of crumbles) {
+      const color = fillOf(f.i);
+      const rim = headOf(f.i);
+      f.cells.forEach((c, j) => {
+        if (v.owner[c] !== 0 || !visible(v, c)) return;
+        const t = (now - f.at - f.delays[j]!) / LAND_MS;
+        if (t >= 1) return;
+        const x = c % side;
+        const y = (c - x) / side;
+        if (t <= 0) {
+          g.fillStyle = color;
+          g.fillRect(ox + x * cs, oy + y * cs, cs + 0.5, cs + 0.5);
+          return;
+        }
+        // Each square lifts a little, flashes its rim colour, then shrinks and drops away.
+        const e = easeIn(t);
+        const size = cs * (1 - e) * (t < 0.15 ? 1 + t : 1.15 - t * 0.15);
+        const dy = cs * (t < 0.2 ? -t * 0.6 : -0.12 + e * 0.6);
+        g.globalAlpha = 1 - e * 0.7;
+        g.fillStyle = t < 0.18 ? rim : color;
+        g.fillRect(ox + (x + 0.5) * cs - size / 2, oy + (y + 0.5) * cs - size / 2 + dy, size, size);
+      });
+      g.globalAlpha = 1;
+    }
+    for (const f of shards) {
+      f.cells.forEach((c, j) => {
+        if (!visible(v, c)) return;
+        const t = (now - f.at - f.delays[j]!) / SHARD_MS;
+        if (t >= 1) return;
+        const x = c % side;
+        const y = (c - x) / side;
+        const scale = t <= 0 ? 1 : t < 0.25 ? 1 + t * 1.4 : 1.35 * (1 - easeIn((t - 0.25) / 0.75));
+        const size = cs * scale;
+        g.globalAlpha = t <= 0 ? 1 : 1 - clamp01((t - 0.4) / 0.6);
+        g.fillStyle = t > 0 && t < 0.25 ? '#fff' : trailOf(f.i);
+        g.fillRect(ox + (x + 0.5) * cs - size / 2, oy + (y + 0.5) * cs - size / 2, size, size);
+        if (t > 0 && t < 0.25) {
+          g.strokeStyle = headOf(f.i);
+          g.lineWidth = Math.max(1.5, cs * 0.1);
+          g.strokeRect(ox + (x + 0.5) * cs - size / 2, oy + (y + 0.5) * cs - size / 2, size, size);
+        }
+      });
+      g.globalAlpha = 1;
+    }
+  }
+
+  /** A bright ring around a head that just knocked someone out. */
+  function drawGlow(v: FxView, i: number, px: number, py: number) {
+    const at = glow.get(i);
+    if (at === undefined) return;
+    const t = (v.now - at) / GLOW_MS;
+    if (t >= 1) {
+      glow.delete(i);
+      return;
+    }
+    const { g, cs } = v;
+    g.beginPath();
+    g.arc(px, py, cs * (0.6 + easeOut(t) * 0.9), 0, Math.PI * 2);
+    g.strokeStyle = headOf(i);
+    g.globalAlpha = 1 - t;
+    g.lineWidth = Math.max(2, cs * 0.22 * (1 - t));
+    g.stroke();
+    g.globalAlpha = 1;
+  }
+
+  /** Over everything: the bursting head, shockwaves, confetti, "KO!" and the red flash when you're out. */
+  function drawOver(v: FxView, W: number, H: number) {
+    const { g, ox, oy, cs, now } = v;
+    ghosts = ghosts.filter((h) => now - h.at < GHOST_MS);
+    for (const h of ghosts) {
+      const t = (now - h.at) / GHOST_MS;
+      // Swell and flash white, then spin away to nothing.
+      const scale = t < 0.2 ? 1 + easeOut(t / 0.2) * 0.35 : 1.35 * (1 - easeIn((t - 0.2) / 0.8));
+      const s = cs * scale;
+      const px = ox + h.x * cs;
+      const py = oy + h.y * cs;
+      g.save();
+      g.translate(px, py);
+      g.rotate(t < 0.2 ? 0 : easeIn((t - 0.2) / 0.8) * 1.4);
+      g.beginPath();
+      g.roundRect(-s / 2, -s / 2, s, s, s * 0.16);
+      g.fillStyle = t < 0.12 ? '#fff' : headOf(h.i);
+      g.fill();
+      g.lineWidth = 2;
+      g.strokeStyle = INK;
+      g.stroke();
+      // Knocked-out eyes: little crosses.
+      g.strokeStyle = INK;
+      g.lineWidth = Math.max(1.5, s * 0.08);
+      g.beginPath();
+      for (const e of [-1, 1]) {
+        const ex = e * s * 0.2;
+        const ey = -s * 0.04;
+        const r = s * 0.1;
+        g.moveTo(ex - r, ey - r);
+        g.lineTo(ex + r, ey + r);
+        g.moveTo(ex + r, ey - r);
+        g.lineTo(ex - r, ey + r);
+      }
+      g.stroke();
+      g.restore();
+    }
+
+    rings = rings.filter((r) => now - r.at < RING_MS);
+    for (const r of rings) {
+      const t = (now - r.at) / RING_MS;
+      if (t < 0) continue;
+      const e = easeOut(t);
+      g.beginPath();
+      g.arc(ox + r.x * cs, oy + r.y * cs, cs * (0.4 + e * r.size), 0, Math.PI * 2);
+      g.strokeStyle = r.color;
+      g.globalAlpha = 1 - t;
+      g.lineWidth = Math.max(1, cs * r.width * (1 - t));
+      g.stroke();
+    }
+    g.globalAlpha = 1;
+
+    parts = parts.filter((p) => now - p.at < p.life);
+    for (const p of parts) {
+      const t = (now - p.at) / 1000;
+      if (t < 0) continue;
+      const x = p.x + p.vx * t * (1 - t * 0.4);
+      const y = p.y + p.vy * t + 0.5 * GRAVITY * t * t;
+      const left = 1 - (now - p.at) / p.life;
+      const s = cs * p.size * (0.4 + left * 0.6);
+      g.save();
+      g.translate(ox + x * cs, oy + y * cs);
+      g.rotate(p.rot + p.vr * t);
+      g.globalAlpha = Math.min(1, left * 2.5);
+      g.fillStyle = p.color;
+      g.fillRect(-s / 2, -s / 2, s, s);
+      if (p.color === '#fff') {
+        g.strokeStyle = INK;
+        g.lineWidth = 1;
+        g.strokeRect(-s / 2, -s / 2, s, s);
+      }
+      g.restore();
+    }
+    g.globalAlpha = 1;
+
+    pops = pops.filter((p) => now - p.at < POP_MS);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    for (const p of pops) {
+      const t = (now - p.at) / POP_MS;
+      const pop = t < 0.14 ? easeOut(t / 0.14) * 1.25 : t < 0.24 ? 1.25 - ((t - 0.14) / 0.1) * 0.25 : 1;
+      const px = ox + p.x * cs;
+      const py = oy + (p.y - easeOut(t) * 1.6) * cs;
+      const size = Math.round((p.big ? 26 : 19) * pop);
+      if (size < 1) continue;
+      g.font = `700 ${size}px Kalam, 'Segoe Print', 'Comic Sans MS', cursive`;
+      g.globalAlpha = t > 0.75 ? 1 - (t - 0.75) / 0.25 : 1;
+      g.lineJoin = 'round';
+      g.lineWidth = 5;
+      g.strokeStyle = INK;
+      g.strokeText(p.text, px, py);
+      g.fillStyle = p.color;
+      g.fillText(p.text, px, py);
+      g.lineWidth = 1;
+    }
+    g.globalAlpha = 1;
+    g.font = FONT;
+
+    // You were knocked out: the edges of the screen flash red.
+    const f = (now - flashAt) / 750;
+    if (f >= 0 && f < 1) {
+      const grad = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.25, W / 2, H / 2, Math.max(W, H) * 0.75);
+      grad.addColorStop(0, 'rgb(217 4 41 / 0)');
+      grad.addColorStop(1, `rgb(217 4 41 / ${0.5 * (1 - f)})`);
+      g.fillStyle = grad;
+      g.fillRect(0, 0, W, H);
+    }
+  }
+
+  function clear() {
+    crumbles = [];
+    shards = [];
+    ghosts = [];
+    rings = [];
+    parts = [];
+    pops = [];
+    glow.clear();
+    shakeMs = 0;
+    flashAt = -1e9;
+  }
+
+  return { knockout, shake: shakeOffset, drawUnder, drawGlow, drawOver, clear };
 }

@@ -243,7 +243,8 @@ export class LandEngine {
 
   /** Back home with a trail: it becomes land, and so does everything it encloses. */
   private capture(s: Snake): void {
-    for (const c of s.trail) {
+    const trail = s.trail;
+    for (const c of trail) {
       if (this.trailOf[c] === s.i) this.trailOf[c] = 0;
       this.setOwner(c, s.i);
     }
@@ -291,14 +292,38 @@ export class LandEngine {
         stack.push(a);
       }
     }
+    // Only pockets the new trail closes off are claimed. Older holes in your land (like the
+    // empty patch a knocked-out player leaves behind) stay empty until you loop around them.
     const losers = new Set<Snake>();
-    for (let ly = 1; ly < h - 1; ly++) {
-      for (let lx = 1; lx < w - 1; lx++) {
-        if (seen[ly * w + lx] || mine(lx, ly)) continue;
-        const c = (ly + by) * n + (lx + bx);
-        const prev = this.owner[c]!;
-        if (prev) losers.add(this.snakes.get(prev)!);
-        this.setOwner(c, s.i);
+    const pocket: number[] = [];
+    for (const t of trail) {
+      const tx = (t % n) - bx;
+      const ty = Math.floor(t / n) - by;
+      for (const [dx, dy] of DIRS) {
+        const sx = tx + dx;
+        const sy = ty + dy;
+        if (sx < 1 || sy < 1 || sx >= w - 1 || sy >= h - 1) continue;
+        const a = sy * w + sx;
+        if (seen[a] || mine(sx, sy)) continue;
+        seen[a] = 1;
+        pocket.push(a);
+        while (pocket.length) {
+          const l = pocket.pop()!;
+          const lx = l % w;
+          const ly = (l - lx) / w;
+          const c = (ly + by) * n + (lx + bx);
+          const prev = this.owner[c]!;
+          if (prev) losers.add(this.snakes.get(prev)!);
+          this.setOwner(c, s.i);
+          for (const [ex, ey] of DIRS) {
+            const qx = lx + ex;
+            const qy = ly + ey;
+            const q = qy * w + qx;
+            if (qx < 0 || qy < 0 || qx >= w || qy >= h || seen[q] || mine(qx, qy)) continue;
+            seen[q] = 1;
+            pocket.push(q);
+          }
+        }
       }
     }
     // Losing every last cell of land knocks you out.

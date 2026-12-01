@@ -90,6 +90,24 @@ test('running over a trail knocks out its owner, who loses their land', () => {
   assert.equal(b.alive, true);
 });
 
+test('a knocked-out player’s land stays empty, even when it sits inside yours', () => {
+  const { e, s } = world([10, 10, RIGHT], [30, 30, RIGHT]);
+  const [a, b] = [s[0]!, s[1]!];
+  const own = e as unknown as { setOwner(c: number, i: number): void; kill(s: Snake, by: number, cause: number): void };
+  // A's land rings B's square (x/y 28–32) on every side.
+  for (let k = 27; k <= 33; k++) for (const c of [27 * 40 + k, 33 * 40 + k, k * 40 + 27, k * 40 + 33]) own.setOwner(c, a.i);
+  own.kill(b, a.i, Cause.Cut);
+  assert.equal(e.owner[30 * 40 + 30], 0);
+  // A closes a small loop somewhere else. The hole B left is not part of it.
+  go(e, a, RIGHT, 4);
+  go(e, a, DOWN, 3);
+  go(e, a, LEFT, 4);
+  go(e, a, UP, 1);
+  assert.equal(a.trail.length, 0);
+  assert.equal(e.owner[11 * 40 + 13], a.i);
+  for (let y = 28; y <= 32; y++) for (let x = 28; x <= 32; x++) assert.equal(e.owner[y * 40 + x], 0, `(${x},${y})`);
+});
+
 test('your own trail knocks you out; the map edge just stops you', () => {
   const self = world([10, 10, RIGHT]);
   const a = self.s[0]!;
