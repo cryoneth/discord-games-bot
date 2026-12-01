@@ -217,8 +217,7 @@ export function createSketch(ctx: Ctx): View {
       } else {
         footer = waiting(`Waiting for ${host?.name ?? 'the host'} to start…`);
       }
-      const menu = ctx.menuButton();
-      showOverlay(card(...head, settingsPanel(s.settings, isHost, connected, s.phase === 'finished'), footer, ...(menu ? [menu] : [])));
+      showOverlay(card(...head, settingsPanel(s.settings, isHost, connected, s.phase === 'finished'), footer));
     } else if (s.phase === 'choosing') {
       if (s.drawerId === me() && choices) {
         showOverlay(

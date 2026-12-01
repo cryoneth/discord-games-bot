@@ -80,7 +80,6 @@ export function createOddOneOut(ctx: Ctx): View {
         label: s.phase === 'finished' ? 'Play again' : `Start · ${connected} players`,
         onStart: () => ctx.send({ t: 'start' }),
       }),
-      ctx.menuButton(),
     );
   }
 

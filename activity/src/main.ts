@@ -73,14 +73,25 @@ stopButton.onclick = () => {
   }
 };
 
+/** Back to the game picker, for the host (or a moderator) between games. Text on desktop, just the arrow on phones. */
+const backButton = el('button', { type: 'button', className: 'end-game back-btn', title: 'All games' }, icon('back'), el('span', { className: 'lbl', textContent: ' All games' }));
+backButton.onclick = () => send({ t: 'menu' });
+/** A game screen can hide the back button (e.g. chess while a board is open). */
+let backAllowed = true;
+
 const syncEndButton = () => {
   const host = isHost();
+  const showBack = !!game && !playing && backAllowed && (host || amMod);
+  backButton.classList.toggle('hidden', !showBack);
   endButton.classList.toggle('hidden', !(playing && game && host));
   takeoverButton.classList.toggle('hidden', !(game && amMod && !host));
-  stopButton.classList.toggle('hidden', !(game && amMod && !host));
+  // Between games the back button already does what Stop would.
+  stopButton.classList.toggle('hidden', !(game && amMod && !host) || showBack);
   // Lives in the current screen's top bar so it never covers game content.
   const slot = app.querySelector('.end-slot');
   for (const b of [endButton, takeoverButton, stopButton]) if (slot && b.parentElement !== slot) slot.append(b);
+  const left = app.querySelector('.top-left');
+  if (left && left.firstChild !== backButton) left.prepend(backButton);
 };
 
 /** Brief message over everything (e.g. a moderator stopped the game). */
@@ -101,7 +112,10 @@ const ctx: Ctx = {
   send: (m) => send({ t: 'g', m }),
   now: () => Date.now() + clockOffset,
   setClock: (serverNow) => (clockOffset = serverNow - Date.now()),
-  menuButton: () => (isHost() || amMod ? button('← All games', () => send({ t: 'menu' }), 'link menu-link') : null),
+  showBack: (visible) => {
+    backAllowed = visible;
+    syncEndButton();
+  },
   setPlaying: (p) => {
     playing = p;
     syncEndButton();
@@ -166,6 +180,7 @@ function onHub(next: GameId | null, nextPlayers: HubPlayer[]) {
     view?.unmount();
     view = null;
     playing = false;
+    backAllowed = true;
     game = next;
     if (game) {
       view = FACTORIES[game](ctx);

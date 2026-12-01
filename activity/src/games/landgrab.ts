@@ -674,7 +674,6 @@ export function createLandGrab(ctx: Ctx): View {
         label: s.phase === 'finished' ? 'Play again' : `Start · ${connected} player${connected === 1 ? '' : 's'}`,
         onStart: () => ctx.send({ t: 'start' }),
       }),
-      ctx.menuButton(),
     );
     renderPlayers(
       ui.players,

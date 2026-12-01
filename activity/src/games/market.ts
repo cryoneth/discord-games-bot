@@ -260,7 +260,6 @@ export function createMarket(ctx: Ctx): View {
         onStart: () => ctx.send({ t: 'start' }),
       }),
       disclaimer(),
-      ctx.menuButton(),
     );
     lobbyEl.replaceChildren(card(...parts));
   }

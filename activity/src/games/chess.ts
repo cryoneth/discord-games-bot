@@ -110,6 +110,7 @@ export function createChess(ctx: Ctx): View {
   function renderLobby() {
     const l = lobby;
     if (!l) return;
+    ctx.showBack(true);
     const prevScroll = ui.stage.querySelector('.chess-lobby')?.scrollTop ?? 0;
     const me = ctx.me();
     const myChallenge = l.challenges.find((c) => c.byId === me);
@@ -160,8 +161,6 @@ export function createChess(ctx: Ctx): View {
       sections.push(el('h3', { className: 'cl-sub', textContent: 'Games in this call' }), boardList(l.boards, l.mod));
     }
     sections.push(el('p', { className: 'cl-note', textContent: 'Casual wins count for the chess leaderboard (up to 5 games per pair per day). All games and leaderboards are just for fun.' }));
-    const menu = ctx.menuButton();
-    if (menu) sections.push(menu);
 
     const wrap = el('div', { className: 'chess-lobby' }, ...sections);
     ui.stage.replaceChildren(wrap);
@@ -389,6 +388,8 @@ export function createChess(ctx: Ctx): View {
   function renderBoard() {
     const b = board;
     if (!b) return renderLobby();
+    // Keep the host from leaving to the game picker mid-board; "← Back" returns to the chess lobby first.
+    ctx.showBack(false);
     clockEls.length = 0;
     const pieces = parseFen(b.fen);
     const bottom = bottomColor();

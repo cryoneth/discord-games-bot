@@ -97,7 +97,6 @@ export function createQuiz(ctx: Ctx): View {
         label: s.phase === 'finished' ? 'Play again' : connected === 1 ? 'Start solo' : `Start · ${connected} players`,
         onStart: () => ctx.send({ t: 'start' }),
       }),
-      ctx.menuButton(),
     );
   }
 

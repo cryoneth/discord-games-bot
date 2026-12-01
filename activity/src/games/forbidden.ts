@@ -107,7 +107,6 @@ export function createForbidden(ctx: Ctx): View {
         onStart: () => ctx.send({ t: 'start' }),
         ready: unbalanced,
       }),
-      ctx.menuButton(),
     );
   }
 

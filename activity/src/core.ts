@@ -12,8 +12,8 @@ export interface Ctx {
   /** Server time in ms, corrected for clock skew. */
   now: () => number;
   setClock: (serverNow: number) => void;
-  /** "All games" button for the host, or null for everyone else. */
-  menuButton: () => HTMLElement | null;
+  /** Show or hide the hub's "All games" back button in the top bar (shown between games by default). */
+  showBack: (visible: boolean) => void;
   /** Tell the hub whether a game is in progress (shows the host's "End game" button). */
   setPlaying: (playing: boolean) => void;
 }
