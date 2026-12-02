@@ -1,3 +1,4 @@
+import { iWon, phaseSound } from '../sfx';
 import { icon, rich } from '../icons';
 import {
   DECK_LABELS,
@@ -218,8 +219,10 @@ export function createOddOneOut(ctx: Ctx): View {
     },
     onMessage(m) {
       if (m.t === 'state') {
+        const prev = state?.phase;
         state = m as OddStateMessage;
         ctx.setClock(state.now);
+        phaseSound(prev, state.phase, state.phase === 'finished' ? iWon(state.players, ctx.me()) : undefined);
         render();
       } else if (m.t === 'chat') chatToast(m);
     },

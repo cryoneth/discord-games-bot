@@ -1,3 +1,4 @@
+import { iWon, phaseSound, play } from '../sfx';
 import { icon, rich } from '../icons';
 import {
   QUESTION_SECONDS,
@@ -348,6 +349,9 @@ export function createQuiz(ctx: Ctx): View {
           state = m as QuizStateMessage;
           ctx.setClock(state.now);
           if ((state.phase === 'lobby' || state.phase === 'finished') && prev !== state.phase) ctx.send({ t: 'list' });
+          // Answer revealed: coin if you got it, bonk if not.
+          if (prev === 'question' && state.phase === 'reveal' && state.reveal && state.myAnswer !== null) play(state.myAnswer === state.reveal.correct ? 'coin' : 'wrong');
+          else phaseSound(prev, state.phase, state.phase === 'finished' ? iWon(state.players, ctx.me()) : undefined);
           render();
           break;
         }

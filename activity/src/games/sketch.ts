@@ -1,3 +1,4 @@
+import { countdownTick, iWon, phaseSound } from '../sfx';
 import { icon } from '../icons';
 import {
   CANVAS_H,
@@ -348,6 +349,7 @@ export function createSketch(ctx: Ctx): View {
       const left = Math.max(0, Math.ceil((state.endsAt - ctx.now()) / 1000));
       timerEl.replaceChildren(icon('clock', 'inline'), ` ${left}s`);
       timerEl.classList.toggle('low', left <= 10 && state.phase === 'drawing');
+      countdownTick(timerEl, state.phase === 'drawing' ? left : null, 5);
     } else {
       timerEl.textContent = '';
       timerEl.classList.remove('low');
@@ -407,6 +409,7 @@ export function createSketch(ctx: Ctx): View {
           if (msg.phase !== 'choosing') choices = null;
           if (prevPhase === 'drawing' && msg.phase !== 'drawing') endStroke();
           if (msg.phase !== prevPhase) settingsOpen = false;
+          phaseSound(prevPhase, msg.phase, msg.phase === 'finished' ? iWon(msg.players, me()) : undefined);
           if (msg.phase === 'choosing' || (msg.phase === 'drawing' && prevPhase !== 'drawing' && prevPhase !== 'choosing')) {
             turnStartScores = new Map(msg.players.map((p) => [p.id, p.score]));
           }

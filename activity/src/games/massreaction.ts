@@ -1,3 +1,4 @@
+import { phaseSound, play } from '../sfx';
 import { icon } from '../icons';
 import { CUT_LABELS, MASS_OPTIONS, type MassPlayerView, type MassStateMessage, type TapStatus } from '../../../src/shared/massreaction';
 import { chips, chatToast, el, podium, renderPlayers, secondsLeft, setTimer, settingRow, shell, stageCard, startFooter, type Ctx, type Shell, type View } from '../core';
@@ -210,6 +211,7 @@ export function createMassReaction(ctx: Ctx): View {
       switch (m.t) {
         case 'state': {
           const next = m as MassStateMessage;
+          const prevPhase = state?.phase;
           if (!state || next.round !== state.round) {
             myTap = null;
             goRound = 0;
@@ -222,7 +224,11 @@ export function createMassReaction(ctx: Ctx): View {
           if (next.phase === 'go' && goRound !== next.round) {
             goRound = next.round;
             goAt = performance.now();
+            if (state) play('go');
           }
+          const mine = next.phase === 'result' && prevPhase !== 'result' ? next.last?.entries.find((e) => e.id === ctx.me()) : undefined;
+          if (mine) play(mine.status === 'safe' ? 'coin' : 'wrong');
+          else if (next.phase !== 'go' && next.phase !== 'wait') phaseSound(prevPhase, next.phase, next.phase === 'finished' && next.players.some((p) => p.id === ctx.me() && p.alive) ? true : undefined);
           state = next;
           ctx.setClock(state.now);
           render();
@@ -232,6 +238,7 @@ export function createMassReaction(ctx: Ctx): View {
           if (state && m.round === state.round && goRound !== m.round) {
             goRound = m.round as number;
             goAt = performance.now();
+            play('go');
             drawPad();
           }
           break;

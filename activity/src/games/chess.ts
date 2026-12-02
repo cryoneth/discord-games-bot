@@ -1,3 +1,4 @@
+import { play } from '../sfx';
 import { icon } from '../icons';
 import {
   DEFAULT_TC,
@@ -331,6 +332,25 @@ export function createChess(ctx: Ctx): View {
 
   // ── Board ────────────────────────────────────────────────────────────────
 
+  /** Move, capture and check sounds, a fanfare when a game opens, and a win/lose tune at the end. */
+  function boardSound(prev: BoardView | MyBoardView | null, next: BoardView | MyBoardView | null) {
+    if (!next) return;
+    if (!prev || prev.id !== next.id) {
+      if (next.result === '*' && next.moves.length === 0) play('start');
+      return;
+    }
+    if (prev.result === '*' && next.result !== '*') {
+      const mine = 'color' in next ? next.color : null;
+      const winner = next.result === '1-0' ? 'w' : next.result === '0-1' ? 'b' : null;
+      play(!mine || !winner ? 'end' : winner === mine ? 'win' : 'lose');
+      return;
+    }
+    if (next.moves.length > prev.moves.length) {
+      const san = next.moves[next.moves.length - 1] ?? '';
+      play(next.check ? 'check' : san.includes('x') ? 'capture' : 'move');
+    }
+  }
+
   function myColor(): Color | null {
     return isMine(board) ? board.color : null;
   }
@@ -588,6 +608,7 @@ export function createChess(ctx: Ctx): View {
         }
         case 'board': {
           const next = m.board as BoardView | MyBoardView | null;
+          boardSound(board, next);
           if (!next || next.id !== board?.id) {
             selected = null;
             promo = null;

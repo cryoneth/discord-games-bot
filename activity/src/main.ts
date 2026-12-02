@@ -2,6 +2,7 @@ import { DiscordSDK } from '@discord/embedded-app-sdk';
 import { GAMES, JUST_FOR_FUN, type ClientMessage, type GameId, type HubPlayer, type ServerMessage } from '../../src/shared/protocol';
 import { button, card, el, renderPlayers, swapKeepScroll, toast, waiting, type Ctx, type View } from './core';
 import { icon, type IconName } from './icons';
+import { isMuted, onMuteChange, play, setMuted } from './sfx';
 import { createChess } from './games/chess';
 import { createForbidden } from './games/forbidden';
 import { createLandGrab } from './games/landgrab';
@@ -76,6 +77,31 @@ stopButton.onclick = () => {
 /** Back to the game picker, for the host (or a moderator) between games. Text on desktop, just the arrow on phones. */
 const backButton = el('button', { type: 'button', className: 'end-game back-btn', title: 'All games' }, icon('back'), el('span', { className: 'lbl', textContent: ' All games' }));
 backButton.onclick = () => send({ t: 'menu' });
+/** Sound on/off, remembered on this device. Sits in every top bar and on the game picker. */
+const soundButton = el('button', { type: 'button', className: 'end-game sound-btn' });
+const drawSound = (m: boolean) => {
+  soundButton.replaceChildren(icon(m ? 'muted' : 'sound'));
+  soundButton.title = m ? 'Sound off (tap to turn on)' : 'Sound on (tap to mute)';
+  soundButton.setAttribute('aria-label', soundButton.title);
+  soundButton.classList.toggle('off', m);
+};
+drawSound(isMuted());
+onMuteChange(drawSound);
+soundButton.onclick = () => {
+  setMuted(!isMuted());
+  play('click');
+};
+
+// A soft blip on every enabled button, so taps feel like a game.
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    const b = (e.target as Element | null)?.closest?.('button, .chip');
+    if (b && b !== soundButton && !(b as HTMLButtonElement).disabled) play('click');
+  },
+  { capture: true },
+);
+
 /** A game screen can hide the back button (e.g. chess while a board is open). */
 let backAllowed = true;
 
@@ -92,6 +118,9 @@ const syncEndButton = () => {
   for (const b of [endButton, takeoverButton, stopButton]) if (slot && b.parentElement !== slot) slot.append(b);
   const left = app.querySelector('.top-left');
   if (left && left.firstChild !== backButton) left.prepend(backButton);
+  // In a game: at the end of the top bar's left cell. On the picker: top-right corner of the header.
+  const soundSlot = app.querySelector('.top-left, .picker-head');
+  if (soundSlot && soundButton.parentElement !== soundSlot) soundSlot.append(soundButton);
 };
 
 const send = (msg: ClientMessage) => {
@@ -177,6 +206,7 @@ function onHub(next: GameId | null, nextPlayers: HubPlayer[]) {
     backAllowed = true;
     game = next;
     if (game) {
+      play('select');
       view = FACTORIES[game](ctx);
       view.mount(app);
       const queued = pending;

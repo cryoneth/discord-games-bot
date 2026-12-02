@@ -1,3 +1,4 @@
+import { phaseSound, play } from '../sfx';
 import {
   liquidationPrice,
   MARKET,
@@ -621,6 +622,8 @@ export function createMarket(ctx: Ctx): View {
           const prev = state?.phase;
           state = m as MarketStateMessage;
           ctx.setClock(state.now);
+          const best = Math.max(...(state.results ?? []).map((r) => r.equity));
+          phaseSound(prev, state.phase, state.phase === 'finished' && (state.results?.length ?? 0) > 1 && state.results?.some((r) => r.id === ctx.me() && r.equity === best) ? true : undefined);
           if (state.phase === 'running' && prev !== 'running') {
             news = [];
             tick = null;
@@ -650,6 +653,7 @@ export function createMarket(ctx: Ctx): View {
         }
         case 'news':
           news.push({ i: m.i, text: m.text, tone: m.tone });
+          play('news');
           renderNews();
           break;
         case 'chat':

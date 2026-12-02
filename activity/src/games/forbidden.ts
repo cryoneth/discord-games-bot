@@ -1,3 +1,4 @@
+import { phaseSound } from '../sfx';
 import { icon, rich } from '../icons';
 import {
   DECK_LABELS,
@@ -222,6 +223,9 @@ export function createForbidden(ctx: Ctx): View {
         const prev = state;
         state = m as ForbiddenStateMessage;
         ctx.setClock(state.now);
+        const myTeam = state.players.find((p) => p.id === ctx.me())?.team;
+        const [a, b] = state.teamScores;
+        phaseSound(prev?.phase, state.phase, myTeam !== undefined && a !== b && state.teamScores[myTeam] === Math.max(a, b) ? true : undefined);
         // Typed clues belong to the current card.
         if (state.phase !== 'turn' || prev?.phase !== 'turn' || prev.log.length !== state.log.length) clues = [];
         render();

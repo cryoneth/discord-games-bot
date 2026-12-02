@@ -1,3 +1,4 @@
+import { phaseSound } from '../sfx';
 import { icon } from '../icons';
 import {
   Cause,
@@ -733,11 +734,15 @@ export function createLandGrab(ctx: Ctx): View {
     },
     onMessage(m) {
       switch (m.t) {
-        case 'state':
+        case 'state': {
+          const prev = state?.phase;
           state = m as LandStateMessage;
           ctx.setClock(state.now);
+          const best = Math.max(0, ...(state.results ?? []).map((r) => r.cells));
+          phaseSound(prev, state.phase, state.phase === 'finished' && best > 0 && state.results?.some((r) => r.id === ctx.me() && r.cells === best) ? true : undefined);
           render();
           break;
+        }
         case 'snap':
           onSnap(m as LandSnapMessage);
           break;

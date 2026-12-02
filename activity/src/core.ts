@@ -25,6 +25,7 @@ export interface View {
 }
 
 import { icon, rich } from './icons';
+import { countdownTick, play } from './sfx';
 
 // ── DOM helpers ────────────────────────────────────────────────────────────
 
@@ -182,6 +183,7 @@ export class Chat {
   }
 
   add(kind: string, text: string, name?: string) {
+    if (kind === 'correct') play('coin');
     const li = el('li', { className: kind });
     if (name) li.append(el('span', { className: 'who', textContent: name + ':' }));
     // Server lines may carry emoji; players' own words are shown as typed.
@@ -253,6 +255,7 @@ export function toast(text: string, ms = 4000) {
 export function chatToast(m: Record<string, any>) {
   if (typeof m.text !== 'string' || m.name || (m.kind !== 'private' && m.kind !== 'system' && m.kind !== 'correct')) return;
   if (m.kind !== 'private' && / (joined|left)\.$/.test(m.text)) return;
+  if (m.kind === 'correct') play('coin');
   toast(m.text, m.kind === 'private' ? 4000 : 3000);
 }
 
@@ -290,6 +293,7 @@ export function topLeft(status: HTMLElement) {
 }
 
 export function setTimer(t: HTMLElement, seconds: number | null, lowAt = 5) {
+  countdownTick(t, seconds, Math.min(lowAt, 5));
   if (seconds === null) {
     t.textContent = '';
     t.classList.remove('low');
