@@ -21,7 +21,18 @@ export type Sfx =
   | 'news'
   | 'win'
   | 'lose'
-  | 'end';
+  | 'end'
+  // Land Grab
+  | 'turn'
+  | 'stepOut'
+  | 'claim'
+  | 'claimBig'
+  | 'ko'
+  | 'die'
+  | 'respawn'
+  | 'hurt'
+  | 'lead'
+  | 'pop';
 
 const STORE_KEY = 'sfx-muted';
 
@@ -216,6 +227,47 @@ export function play(name: Sfx) {
     case 'lose':
       melody([['G4', 2], ['F#4', 2], ['F4', 2], ['E4', 6]], 0.12, t, { vol: 0.35 });
       melody([['C3', 6], ['B2', 6]], 0.12, t, { wave: 'triangle', vol: 0.6 });
+      break;
+    // ── Land Grab ──
+    case 'turn': // tiny tick so steering feels responsive
+      tone(hz('E5'), t, 0.025, { wave: 'triangle', vol: 0.5, decay: true });
+      break;
+    case 'stepOut': // leaving safe ground: a small warning slide
+      tone(hz('A4'), t, 0.09, { vol: 0.18, slideTo: hz('D5') });
+      break;
+    case 'claim': // closed a loop: coin-like pickup
+      tone(hz('C6'), t, 0.06, { vol: 0.35 });
+      tone(hz('G6'), t + 0.06, 0.22, { vol: 0.35, decay: true });
+      break;
+    case 'claimBig': // a big area: rising run
+      melody([['C5', 1], ['E5', 1], ['G5', 1], ['C6', 1], ['E6', 1], ['G6', 3]], 0.045, t, { vol: 0.35 });
+      melody([['C4', 3], ['G4', 3]], 0.045, t, { wave: 'triangle', vol: 0.5 });
+      break;
+    case 'ko': // you knocked someone out: stomp, then a reward chime
+      tone(420, t, 0.1, { wave: 'square', vol: 0.3, slideTo: 100, decay: true });
+      hiss(t, 0.08, 0.35, 2500);
+      melody([['G5', 1], ['C6', 1], ['E6', 1], ['G6', 2]], 0.05, t + 0.1, { vol: 0.33 });
+      break;
+    case 'die': // you're out: a falling "lost a life" tune
+      tone(hz('B5'), t, 0.08, { vol: 0.35 });
+      tone(hz('F5'), t + 0.09, 0.08, { vol: 0.35 });
+      tone(700, t + 0.2, 0.55, { wave: 'square', vol: 0.3, slideTo: 90, decay: true });
+      hiss(t + 0.2, 0.25, 0.25, 1500);
+      break;
+    case 'respawn': // warp back in
+      tone(200, t, 0.3, { vol: 0.25, slideTo: 1200 });
+      tone(hz('C6'), t + 0.3, 0.12, { vol: 0.3, decay: true });
+      break;
+    case 'hurt': // someone took some of your land
+      tone(hz('D#4'), t, 0.07, { wave: 'square', vol: 0.22 });
+      tone(hz('A3'), t + 0.07, 0.12, { wave: 'square', vol: 0.22, decay: true });
+      break;
+    case 'lead': // you just took first place
+      melody([['E5', 1], ['G5', 1], ['E6', 1], ['C6', 1], ['D6', 1], ['G6', 3]], 0.06, t, { vol: 0.35 });
+      break;
+    case 'pop': // somebody else got knocked out somewhere
+      hiss(t, 0.06, 0.12, 1800);
+      tone(300, t, 0.06, { wave: 'triangle', vol: 0.3, slideTo: 120, decay: true });
       break;
   }
 }

@@ -1,4 +1,4 @@
-import { phaseSound } from '../sfx';
+import { phaseSound, play } from '../sfx';
 import { icon } from '../icons';
 import {
   Cause,
@@ -7,6 +7,7 @@ import {
   LAND_OPTIONS,
   LAND_SPEED_MS,
   landRespawnTicks,
+  opposite,
   type LandLoot,
   type LandResult,
   type LandSpeed,
@@ -82,6 +83,12 @@ export function createLandGrab(ctx: Ctx): View {
   /** Kill feed lines on screen. Each is added once and faded out, never rebuilt, so nothing flickers. */
   let feed: { li: HTMLLIElement; at: number; fading: boolean }[] = [];
   let myDeath: { text: string } | null = null;
+  /** Sound bookkeeping: direction already beeped this tick, leader state, last time a land-loss sound played. */
+  let turnSoundDir = -1;
+  let wasLeader = false;
+  let leadSoundAt = 0;
+  let hurtSoundAt = 0;
+  let lastCount = -1;
   let camX = 0;
   let camY = 0;
   const fx = createFx();
@@ -172,8 +179,17 @@ export function createLandGrab(ctx: Ctx): View {
     // Land that knocked-out players leave behind (to nobody, or to their killer), so it can animate instead of snapping.
     const victims = new Map<number, { cells: number[]; to: number }>();
     for (let k = 0; k + 2 < m.d.length; k += 3) victims.set(m.d[k]!, { cells: [], to: -1 });
+    const mi = me();
+    const myHead = heads.get(mi);
+    const wasHome = !!myHead && owner[myHead.y * side + myHead.x] === mi;
+    let gained = 0;
+    let lost = 0;
     for (let k = 0; k + 1 < m.o.length; k += 2) {
       const c = m.o[k]!;
+      if (mi) {
+        if (m.o[k + 1] === mi) gained++;
+        else if (owner[c] === mi) lost++;
+      }
       const v = victims.get(owner[c]!);
       if (v) {
         if (v.to < 0) v.to = m.o[k + 1]!;
@@ -233,8 +249,42 @@ export function createLandGrab(ctx: Ctx): View {
     heads = next;
     if (heads.has(me())) myDeath = null;
     tick = m.k;
+    tickSounds(m, mi, myHead, wasHome, gained, lost);
     lastTickAt = performance.now();
     drawMini();
+  }
+
+  /** One sound per tick for what happened to you, most important first. */
+  function tickSounds(m: LandTickMessage, mi: number, before: Head | undefined, wasHome: boolean, gained: number, lost: number) {
+    turnSoundDir = -1;
+    if (!mi || state?.phase !== 'playing') return;
+    let iDied = false;
+    let iKilled = false;
+    let others = false;
+    for (let k = 0; k + 2 < m.d.length; k += 3) {
+      if (m.d[k] === mi) iDied = true;
+      else if (m.d[k + 1] === mi) iKilled = true;
+      else others = true;
+    }
+    const after = heads.get(mi);
+    if (iDied) play('die');
+    else if (!before && after) play('respawn');
+    else if (iKilled) play('ko');
+    else if (gained > 0) play(gained >= 40 ? 'claimBig' : 'claim');
+    else if (lost >= 3 && performance.now() - hurtSoundAt > 1200) {
+      hurtSoundAt = performance.now();
+      play('hurt');
+    } else if (before && after && wasHome && owner[after.y * side + after.x] !== mi) play('stepOut');
+    else if (others) play('pop');
+    // Taking first place (not just tying), at most every few seconds so a close race doesn't chirp nonstop.
+    let best = 0;
+    for (const r of roster.values()) if (r.i !== mi) best = Math.max(best, counts[r.i]!);
+    const leader = counts[mi]! > best;
+    if (leader && !wasLeader && m.k > 20 && performance.now() - leadSoundAt > 5000) {
+      leadSoundAt = performance.now();
+      play('lead');
+    }
+    wasLeader = leader;
   }
 
   const FEED_MS = 4500;
@@ -515,6 +565,9 @@ export function createLandGrab(ctx: Ctx): View {
     );
     if (s.phase === 'countdown') {
       const left = secondsLeft(ctx, s.endsAt);
+      // 3 is covered by the start fanfare; 2 and 1 beep, and "go" plays when play begins.
+      if (left !== lastCount && lastCount !== -1 && left > 0) play('tick');
+      lastCount = left;
       center('count', left > 0 ? String(left) : 'Go!', 'Swipe or use the arrow keys to steer');
     } else if (myDeath && me()) {
       const until = deadUntil.get(me());
@@ -571,7 +624,14 @@ export function createLandGrab(ctx: Ctx): View {
   // ── Controls ─────────────────────────────────────────────────────────────
 
   const steer = (d: number) => {
-    if (isLive() && me()) ctx.send({ t: 'turn', d });
+    if (!isLive() || !me()) return;
+    ctx.send({ t: 'turn', d });
+    const h = heads.get(me());
+    // Only a real turn beeps: not the way you're already going, not a U-turn (the server ignores those).
+    if (h && d !== h.d && d !== opposite(h.d) && d !== turnSoundDir) {
+      turnSoundDir = d;
+      play('turn');
+    }
   };
   const onKey = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -739,7 +799,10 @@ export function createLandGrab(ctx: Ctx): View {
           state = m as LandStateMessage;
           ctx.setClock(state.now);
           const best = Math.max(0, ...(state.results ?? []).map((r) => r.cells));
-          phaseSound(prev, state.phase, state.phase === 'finished' && best > 0 && state.results?.some((r) => r.id === ctx.me() && r.cells === best) ? true : undefined);
+          if (state.phase !== 'countdown') lastCount = -1;
+          if (state.phase === 'countdown') wasLeader = false;
+          if (prev === 'countdown' && state.phase === 'playing') play('go');
+          else phaseSound(prev, state.phase, state.phase === 'finished' && best > 0 && state.results?.some((r) => r.id === ctx.me() && r.cells === best) ? true : undefined);
           render();
           break;
         }
