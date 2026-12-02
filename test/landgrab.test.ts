@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { RoomResult } from '../src/activity/base.js';
 import { LandEngine, type Snake } from '../src/activity/games/landgrab-engine.js';
 import { LandGrabRoom } from '../src/activity/games/landgrab.js';
-import { Cause, decodeRle, DEFAULT_LAND_SETTINGS, encodeRle, mapSide, validLandSettings, type LandStateMessage } from '../src/shared/landgrab.js';
+import { BOMB_FUSE_MS, Cause, decodeRle, DEFAULT_LAND_SETTINGS, encodeRle, GIFT_SIZE, LAND_SPEED_MS, mapSide, validLandSettings, type LandEvent, type LandStateMessage } from '../src/shared/landgrab.js';
 
 const UP = 0;
 const RIGHT = 1;
@@ -263,6 +263,105 @@ test('bots play for a while without breaking the world', () => {
   e.trailOf.forEach((t) => t && trail.set(t, (trail.get(t) ?? 0) + 1));
   for (const s of e.snakes.values()) assert.equal(s.trail.length, trail.get(s.i) ?? 0, s.name);
   assert.ok([...e.snakes.values()].some((s) => s.peak > 25), 'bots should grab some land');
+});
+
+// ── Crazy mode ─────────────────────────────────────────────────────────────
+
+const FUSE = Math.round(BOMB_FUSE_MS / LAND_SPEED_MS.normal);
+
+test('crazy mode settings: off by default, older clients without it still work', () => {
+  assert.equal(DEFAULT_LAND_SETTINGS.chaos, 'off');
+  assert.ok(validLandSettings({ ...DEFAULT_LAND_SETTINGS, chaos: 'crazy' }));
+  const { chaos: _, ...older } = DEFAULT_LAND_SETTINGS;
+  assert.ok(validLandSettings(older));
+  assert.ok(!validLandSettings({ ...DEFAULT_LAND_SETTINGS, chaos: 'bananas' }));
+});
+
+test('a bomb clears land in its blast and knocks out anyone caught in it', () => {
+  const { e, s } = worldWith({ chaos: true }, [10, 10, RIGHT], [30, 30, RIGHT]);
+  const [a, b] = [s[0]!, s[1]!];
+  // A heads out right, leaving a trail at x 13–14; the bomb lands near the trail's end.
+  e.turn(a.i, RIGHT);
+  e.step();
+  e.step();
+  e.step();
+  e.step();
+  e.turn(a.i, DOWN);
+  e.placeItem('bomb', 14, 16);
+  const events: LandEvent[] = [];
+  const ko: number[] = [];
+  for (let k = 0; k < FUSE && a.alive; k++) {
+    const t = e.step();
+    events.push(...(t.e ?? []));
+    ko.push(...t.d);
+  }
+  assert.ok(events.some((ev) => ev.k === 'boom'));
+  assert.deepEqual(ko.slice(0, 3), [a.i, 0, Cause.Bomb]);
+  assert.equal(a.alive, false);
+  // Everything within the blast went back to nobody; B, far away, is fine.
+  assert.equal(e.owner[16 * 40 + 14], 0);
+  assert.equal(b.alive, true);
+  assert.equal(b.cells, 25);
+  assert.equal(e.items.size, 0);
+});
+
+test('a bomb that wipes out all your land knocks you out', () => {
+  const { e, s } = worldWith({ chaos: true }, [20, 20, RIGHT]);
+  const a = s[0]!;
+  e.placeItem('bomb', 20, 20);
+  // A drives away but its whole 5×5 square sits in the blast.
+  e.turn(a.i, UP);
+  const ko: number[] = [];
+  for (let k = 0; k < FUSE; k++) ko.push(...e.step().d);
+  assert.deepEqual(ko, [a.i, 0, Cause.Bomb]);
+});
+
+test('a ghost’s trail can’t be cut', () => {
+  // Same setup as the cut test: B drives up through A's trail.
+  const { e, s } = worldWith({ chaos: true }, [10, 10, RIGHT], [16, 20, UP]);
+  const [a, b] = [s[0]!, s[1]!];
+  e.placeItem('ghost', 13, 10);
+  e.turn(a.i, RIGHT);
+  const events: LandEvent[] = [];
+  const ko: number[] = [];
+  for (let k = 0; k < 10; k++) {
+    const t = e.step();
+    events.push(...(t.e ?? []));
+    ko.push(...t.d);
+  }
+  assert.ok(events.some((ev) => ev.k === 'take' && ev.i === a.i));
+  assert.deepEqual(ko, []);
+  assert.equal(a.alive, true);
+  assert.equal(b.alive, true);
+  // A's trail is still A's where B crossed it.
+  assert.equal(e.trailOf[10 * 40 + 16], a.i);
+});
+
+test('a gift box gives a square of land and brings your trail home', () => {
+  const { e, s } = worldWith({ chaos: true }, [10, 10, RIGHT]);
+  const a = s[0]!;
+  e.placeItem('gift', 20, 10);
+  go(e, a, RIGHT, 8); // reaches (18,10)
+  assert.ok(a.trail.length > 0);
+  go(e, a, RIGHT, 2); // (20,10): the gift
+  assert.equal(a.trail.length, 0);
+  // 25 start + the trail outside the gift (x 13–16) + the 7×7 gift around (20,10).
+  assert.equal(a.cells, 25 + 4 + GIFT_SIZE * GIFT_SIZE);
+  assert.equal(e.owner[13 * 40 + 23], a.i);
+  assert.equal(e.trailOf.reduce((n, v) => n + v, 0), 0);
+  assert.equal(e.items.size, 0);
+});
+
+test('crazy mode drops things in now and then; classic never does', () => {
+  const run = (chaos: boolean) => {
+    const e = new LandEngine(60, rng(3), { chaos });
+    for (let k = 0; k < 6; k++) e.add(`Bot ${k}`, { bot: true });
+    let n = 0;
+    for (let k = 0; k < 1500; k++) n += e.step().e?.filter((ev) => ev.k === 'item').length ?? 0;
+    return n;
+  };
+  assert.equal(run(false), 0);
+  assert.ok(run(true) >= 10);
 });
 
 // ── Room ───────────────────────────────────────────────────────────────────

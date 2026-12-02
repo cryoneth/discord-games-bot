@@ -1,4 +1,27 @@
-import { Cause, DIRS, encodeRle, LAND_SPAWN_SIZE, LAND_SPEED_MS, landRespawnTicks, opposite, type LandSnapMessage, type LandTickMessage, type RosterEntry } from '../../shared/landgrab.js';
+import {
+  BOMB_FUSE_MS,
+  BOMB_RADIUS,
+  Cause,
+  CHAOS_EVERY_MS,
+  CHAOS_FIRST_MS,
+  CHAOS_JITTER_MS,
+  DIRS,
+  encodeRle,
+  GHOST_MS,
+  GIFT_SIZE,
+  inBlast,
+  LAND_SPAWN_SIZE,
+  LAND_SPEED_MS,
+  landRespawnTicks,
+  opposite,
+  PICKUP_LIFE_MS,
+  type LandEvent,
+  type LandItem,
+  type LandItemKind,
+  type LandSnapMessage,
+  type LandTickMessage,
+  type RosterEntry,
+} from '../../shared/landgrab.js';
 
 /** Random number in [0, 1). Injectable so tests are repeatable. */
 export type Rng = () => number;
@@ -41,6 +64,10 @@ export interface LandRules {
   /** The killer takes a knocked-out player's land (otherwise it goes back to nobody). */
   steal: boolean;
   respawnTicks: number;
+  /** Crazy mode: random bombs, gift boxes and ghosts. */
+  chaos: boolean;
+  /** Tick length, to turn crazy-mode timings into ticks. */
+  tickMs: number;
 }
 
 const MAX_QUEUE = 3;
@@ -58,6 +85,12 @@ export class LandEngine {
   private nextIndex = 1;
   private changes: number[] = [];
   private knockouts: number[] = [];
+  /** Crazy mode: bombs and pickups on the map, who is a ghost until which tick, and what happened this tick. */
+  readonly items = new Map<number, LandItem>();
+  readonly ghosts = new Map<number, number>();
+  private nextItem = 1;
+  private nextChaos: number;
+  private events: LandEvent[] = [];
 
   readonly rules: LandRules;
 
@@ -66,9 +99,20 @@ export class LandEngine {
     private readonly rng: Rng = Math.random,
     rules: Partial<LandRules> = {},
   ) {
-    this.rules = { steal: false, respawnTicks: landRespawnTicks(LAND_SPEED_MS.normal), ...rules };
+    this.rules = { steal: false, respawnTicks: landRespawnTicks(LAND_SPEED_MS.normal), chaos: false, tickMs: LAND_SPEED_MS.normal, ...rules };
     this.owner = new Uint8Array(side * side);
     this.trailOf = new Uint8Array(side * side);
+    this.nextChaos = this.ticks(CHAOS_FIRST_MS);
+  }
+
+  /** Milliseconds as a number of ticks at this game's speed. */
+  private ticks(ms: number): number {
+    return Math.max(1, Math.round(ms / this.rules.tickMs));
+  }
+
+  /** A ghost's trail can't be cut. */
+  isGhost(i: number): boolean {
+    return (this.ghosts.get(i) ?? 0) > this.tick;
   }
 
   get full(): boolean {
@@ -132,7 +176,7 @@ export class LandEngine {
   snapshot(): Omit<LandSnapMessage, 't' | 'roster'> {
     const snakes = [...this.snakes.values()].filter((s) => s.alive).map((s) => ({ i: s.i, x: s.x, y: s.y, d: s.dir, trail: [...s.trail] }));
     const dead = [...this.snakes.values()].filter((s) => s.active && !s.alive).map((s): [number, number] => [s.i, s.respawnAt]);
-    return { side: this.side, tick: this.tick, owners: encodeRle(this.owner), snakes, dead };
+    return { side: this.side, tick: this.tick, owners: encodeRle(this.owner), snakes, dead, items: [...this.items.values()], ghosts: [...this.ghosts] };
   }
 
   /** Moves everyone one cell. Changes made between ticks (spawns from joins) go out with this one. */
@@ -167,12 +211,12 @@ export class LandEngine {
       if (x < 0 || y < 0 || x >= this.side || y >= this.side) blocked.push(s);
       else next.set(s, y * this.side + x);
     }
-    // Running over a trail (as it was before this tick) knocks out its owner.
+    // Running over a trail (as it was before this tick) knocks out its owner, unless they're a ghost.
     for (const [s, c] of next) {
       const t = this.trailOf[c]!;
       if (!t) continue;
       if (t === s.i) doom(s, 0, Cause.Self);
-      else doom(this.snakes.get(t)!, s.i, Cause.Cut);
+      else if (!this.isGhost(t)) doom(this.snakes.get(t)!, s.i, Cause.Cut);
     }
     // Head-on: whoever is on their own land survives; otherwise everyone involved is out.
     // Someone waiting at the edge counts as being where they stand.
@@ -209,19 +253,24 @@ export class LandEngine {
       if (this.owner[c] === s.i) {
         if (s.trail.length) this.capture(s);
       } else {
-        this.trailOf[c] = s.i;
+        // Crossing a ghost's trail leaves it theirs, so it still counts once the ghost wears off.
+        if (!this.trailOf[c]) this.trailOf[c] = s.i;
         s.trail.push(c);
       }
     }
+
+    if (this.rules.chaos) this.chaos();
 
     const p: number[] = [];
     for (const s of this.snakes.values()) {
       if (s.cells > s.peak) s.peak = s.cells;
       if (s.alive) p.push(s.i, s.x, s.y, s.dir);
     }
-    const out = { k: this.tick, p, o: this.changes, d: this.knockouts };
+    const out: Omit<LandTickMessage, 't'> = { k: this.tick, p, o: this.changes, d: this.knockouts };
+    if (this.events.length) out.e = this.events;
     this.changes = [];
     this.knockouts = [];
+    this.events = [];
     return out;
   }
 
@@ -241,6 +290,7 @@ export class LandEngine {
     s.deaths++;
     s.respawnAt = this.tick + this.rules.respawnTicks;
     s.queue = [];
+    this.ghosts.delete(s.i);
     for (const c of s.trail) if (this.trailOf[c] === s.i) this.trailOf[c] = 0;
     s.trail = [];
     // Their land goes to whoever knocked them out (if that mode is on and the killer is still standing), or back to nobody.
@@ -342,6 +392,126 @@ export class LandEngine {
     for (const l of losers) if (l.alive && l.cells === 0) this.kill(l, s.i, Cause.Land);
   }
 
+  // ── Crazy mode ───────────────────────────────────────────────────────────
+
+  /** Bombs go off, pickups get grabbed or vanish, and now and then something new drops in. */
+  private chaos(): void {
+    const t = this.tick;
+    for (const [i, until] of this.ghosts) if (until <= t) this.ghosts.delete(i);
+    for (const it of [...this.items.values()]) {
+      if (it.kind === 'bomb') {
+        if (it.at <= t) this.explode(it);
+        continue;
+      }
+      const taker = [...this.snakes.values()].find((s) => s.alive && s.x === it.x && s.y === it.y);
+      if (taker) this.take(it, taker);
+      else if (it.at <= t) {
+        this.items.delete(it.id);
+        this.events.push({ k: 'gone', id: it.id });
+      }
+    }
+    if (t >= this.nextChaos) {
+      this.randomEvent();
+      this.nextChaos = t + this.ticks(CHAOS_EVERY_MS + this.rng() * CHAOS_JITTER_MS);
+    }
+  }
+
+  private randomEvent(): void {
+    const r = this.rng();
+    if (r < 0.5) this.dropBombs();
+    else this.dropPickup(r < 0.75 ? 'gift' : 'ghost');
+  }
+
+  /** More players, more bombs. Half of them aim at whoever holds the most land. */
+  dropBombs(): void {
+    const alive = [...this.snakes.values()].filter((s) => s.alive);
+    const count = Math.min(6, 1 + Math.floor(alive.length / 5));
+    const leader = alive.sort((a, b) => b.cells - a.cells)[0];
+    const n = this.side;
+    for (let b = 0; b < count; b++) {
+      let spot: [number, number] | null = null;
+      if (leader && leader.cells > 0 && this.rng() < 0.5) {
+        // A random cell of the leader's land.
+        let pick = Math.floor(this.rng() * leader.cells);
+        for (let c = 0; c < this.owner.length; c++)
+          if (this.owner[c] === leader.i && pick-- === 0) {
+            spot = [c % n, Math.floor(c / n)];
+            break;
+          }
+      }
+      spot ??= [2 + Math.floor(this.rng() * (n - 4)), 2 + Math.floor(this.rng() * (n - 4))];
+      this.placeItem('bomb', spot[0], spot[1]);
+    }
+  }
+
+  /** A gift box or ghost on open ground, away from everyone's head. */
+  dropPickup(kind: 'gift' | 'ghost'): void {
+    const n = this.side;
+    const heads = [...this.snakes.values()].filter((s) => s.alive);
+    const taken = new Set([...this.items.values()].map((it) => it.y * n + it.x));
+    for (let tries = 0; tries < 80; tries++) {
+      const x = 3 + Math.floor(this.rng() * (n - 6));
+      const y = 3 + Math.floor(this.rng() * (n - 6));
+      const c = y * n + x;
+      if (this.trailOf[c] || taken.has(c) || (tries < 60 && this.owner[c])) continue;
+      if (heads.some((s) => Math.abs(s.x - x) + Math.abs(s.y - y) < 4)) continue;
+      this.placeItem(kind, x, y);
+      return;
+    }
+  }
+
+  /** Puts a bomb or pickup at a chosen spot. Public for tests. */
+  placeItem(kind: LandItemKind, x: number, y: number): LandItem {
+    const it: LandItem = { id: this.nextItem++, kind, x, y, at: this.tick + this.ticks(kind === 'bomb' ? BOMB_FUSE_MS : PICKUP_LIFE_MS) };
+    this.items.set(it.id, it);
+    this.events.push({ k: 'item', item: { ...it } });
+    return it;
+  }
+
+  /** Everything in the blast goes back to nobody; heads and trails caught in it are knocked out. */
+  private explode(it: LandItem): void {
+    this.items.delete(it.id);
+    this.events.push({ k: 'boom', id: it.id });
+    const n = this.side;
+    const cells: number[] = [];
+    for (let y = Math.max(0, it.y - BOMB_RADIUS); y <= Math.min(n - 1, it.y + BOMB_RADIUS); y++)
+      for (let x = Math.max(0, it.x - BOMB_RADIUS); x <= Math.min(n - 1, it.x + BOMB_RADIUS); x++) if (inBlast(it.x, it.y, x, y)) cells.push(y * n + x);
+    const victims = new Set<Snake>();
+    const hit = new Set<Snake>();
+    for (const c of cells) {
+      if (this.trailOf[c]) victims.add(this.snakes.get(this.trailOf[c]!)!);
+      if (this.owner[c]) hit.add(this.snakes.get(this.owner[c]!)!);
+    }
+    for (const s of this.snakes.values()) if (s.alive && inBlast(it.x, it.y, s.x, s.y)) victims.add(s);
+    for (const v of victims) if (v.alive) this.kill(v, 0, Cause.Bomb);
+    for (const c of cells) this.setOwner(c, 0);
+    for (const h of hit) if (h.alive && h.cells === 0) this.kill(h, 0, Cause.Bomb);
+  }
+
+  private take(it: LandItem, s: Snake): void {
+    this.items.delete(it.id);
+    if (it.kind === 'ghost') {
+      const until = this.tick + this.ticks(GHOST_MS);
+      this.ghosts.set(s.i, until);
+      this.events.push({ k: 'take', id: it.id, i: s.i, until });
+      return;
+    }
+    // Gift box: a square of land around it, and whatever trail you had comes home with it.
+    this.events.push({ k: 'take', id: it.id, i: s.i, until: 0 });
+    const n = this.side;
+    const h = Math.floor(GIFT_SIZE / 2);
+    const losers = new Set<Snake>();
+    for (let y = Math.max(0, it.y - h); y <= Math.min(n - 1, it.y + h); y++)
+      for (let x = Math.max(0, it.x - h); x <= Math.min(n - 1, it.x + h); x++) {
+        const c = y * n + x;
+        const prev = this.owner[c]!;
+        if (prev && prev !== s.i) losers.add(this.snakes.get(prev)!);
+        this.setOwner(c, s.i);
+      }
+    if (s.trail.length) this.capture(s);
+    for (const l of losers) if (l.alive && l.cells === 0) this.kill(l, s.i, Cause.Land);
+  }
+
   /** Puts a player's fresh square at a chosen spot (tests). */
   placeAt(i: number, cx: number, cy: number, dir: number): void {
     const s = this.snakes.get(i)!;
@@ -416,6 +586,20 @@ export class LandEngine {
     const options = [s.dir, (s.dir + 1) % 4, (s.dir + 3) % 4].filter(safe);
     if (!options.length) return;
 
+    // A gift box or ghost close by, with not much trail out: go for it.
+    if (s.trail.length < 12) {
+      for (const it of this.items.values()) {
+        if (it.kind === 'bomb') continue;
+        const dist = Math.abs(it.x - s.x) + Math.abs(it.y - s.y);
+        if (dist > 6) continue;
+        const closer = options.find((d) => Math.abs(it.x - s.x - DIRS[d]![0]) + Math.abs(it.y - s.y - DIRS[d]![1]) < dist);
+        if (closer !== undefined) {
+          s.queue = [closer];
+          return;
+        }
+      }
+    }
+
     if (this.owner[here] === s.i) {
       m.home = here;
       if (s.trail.length === 0 && !m.homing) {
@@ -434,7 +618,7 @@ export class LandEngine {
     for (const d of options) {
       const c = cellAt(d)!;
       const t = this.trailOf[c];
-      if (t && t !== s.i) {
+      if (t && t !== s.i && !this.isGhost(t)) {
         s.queue = [d];
         return;
       }

@@ -81,7 +81,7 @@ export class LandGrabRoom extends BaseRoom<LandSeat> {
 
   protected override applySettings(raw: unknown): boolean {
     if (!validLandSettings(raw)) return false;
-    this.settings = { minutes: raw.minutes, bots: raw.bots, speed: raw.speed, loot: raw.loot };
+    this.settings = { minutes: raw.minutes, bots: raw.bots, speed: raw.speed, loot: raw.loot, chaos: raw.chaos ?? 'off' };
     return true;
   }
 
@@ -91,6 +91,8 @@ export class LandGrabRoom extends BaseRoom<LandSeat> {
     const engine = new LandEngine(mapSide(people.length + this.settings.bots), Math.random, {
       steal: this.settings.loot === 'killer',
       respawnTicks: landRespawnTicks(LAND_SPEED_MS[this.settings.speed]),
+      chaos: this.settings.chaos === 'crazy',
+      tickMs: this.tickMs,
     });
     this.engine = engine;
     this.results = null;
@@ -101,7 +103,7 @@ export class LandGrabRoom extends BaseRoom<LandSeat> {
     this.phase = 'countdown';
     this.endsAt = Date.now() + this.countdownMs;
     this.sendSnapshot();
-    this.system(`🗺️ ${people.length} player${people.length === 1 ? '' : 's'}${this.settings.bots ? ` and ${this.settings.bots} bots` : ''}. Most land after ${this.settings.minutes} minutes wins! ${{ normal: 'Normal', fast: 'Fast', super: 'Super fast' }[this.settings.speed]} speed, ${this.settings.loot === 'killer' ? 'and knocking someone out takes their land' : 'and a knocked-out player’s land is cleared'}.`);
+    this.system(`🗺️ ${people.length} player${people.length === 1 ? '' : 's'}${this.settings.bots ? ` and ${this.settings.bots} bots` : ''}. Most land after ${this.settings.minutes} minutes wins! ${{ normal: 'Normal', fast: 'Fast', super: 'Super fast' }[this.settings.speed]} speed, ${this.settings.loot === 'killer' ? 'and knocking someone out takes their land' : 'and a knocked-out player’s land is cleared'}.${this.settings.chaos === 'crazy' ? ' 💥 Crazy mode: dodge 💣 bombs, grab 🎁 gift boxes and 👻 ghosts!' : ''}`);
     this.later(this.countdownMs, () => this.play());
   }
 

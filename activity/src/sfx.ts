@@ -32,7 +32,12 @@ export type Sfx =
   | 'respawn'
   | 'hurt'
   | 'lead'
-  | 'pop';
+  | 'pop'
+  // Land Grab crazy mode
+  | 'bombDrop'
+  | 'boom'
+  | 'gift'
+  | 'ghost';
 
 const STORE_KEY = 'sfx-muted';
 
@@ -268,6 +273,21 @@ export function play(name: Sfx) {
     case 'pop': // somebody else got knocked out somewhere
       hiss(t, 0.06, 0.12, 1800);
       tone(300, t, 0.06, { wave: 'triangle', vol: 0.3, slideTo: 120, decay: true });
+      break;
+    case 'bombDrop': // bombs incoming: a falling whistle
+      tone(1500, t, 0.7, { wave: 'triangle', vol: 0.3, slideTo: 500 });
+      break;
+    case 'boom': // a bomb went off: low thump and a long rumble
+      tone(160, t, 0.4, { wave: 'square', vol: 0.35, slideTo: 40, decay: true });
+      hiss(t, 0.6, 0.45, 900);
+      break;
+    case 'gift': // opened a gift box: sparkly arpeggio
+      melody([['G5', 1], ['B5', 1], ['D6', 1], ['G6', 1], ['B6', 3]], 0.04, t, { vol: 0.33 });
+      melody([['G4', 2], ['D5', 3]], 0.05, t, { wave: 'triangle', vol: 0.45 });
+      break;
+    case 'ghost': // turned into a ghost: wobbly "ooo"
+      tone(hz('E5'), t, 0.25, { wave: 'triangle', vol: 0.4, slideTo: hz('A5') });
+      tone(hz('A5'), t + 0.25, 0.35, { wave: 'triangle', vol: 0.35, slideTo: hz('D5'), decay: true });
       break;
   }
 }

@@ -1,13 +1,19 @@
 import { phaseSound, play } from '../sfx';
-import { icon } from '../icons';
+import { icon, rich } from '../icons';
 import {
+  BOMB_FUSE_MS,
+  BOMB_RADIUS,
   Cause,
+  inBlast,
   decodeRle,
   DIRS,
   LAND_OPTIONS,
   LAND_SPEED_MS,
   landRespawnTicks,
   opposite,
+  type LandChaos,
+  type LandEvent,
+  type LandItem,
   type LandLoot,
   type LandResult,
   type LandSpeed,
@@ -26,6 +32,8 @@ const FONT = "700 13px Kalam, 'Segoe Print', 'Comic Sans MS', cursive";
 
 const SPEED_LABEL: Record<LandSpeed, string> = { normal: 'Normal', fast: 'Fast', super: 'Super fast' };
 const LOOT_LABEL: Record<LandLoot, string> = { killer: 'Killer takes the land', none: 'Land is cleared' };
+const CHAOS_LABEL: Record<LandChaos, string> = { off: 'Classic', crazy: '💥 Crazy' };
+const GIFT = '#ff9aa5';
 
 const KEYS: Record<string, number> = { ArrowUp: 0, KeyW: 0, ArrowRight: 1, KeyD: 1, ArrowDown: 2, KeyS: 2, ArrowLeft: 3, KeyA: 3 };
 
@@ -80,6 +88,10 @@ export function createLandGrab(ctx: Ctx): View {
   const trails = new Map<number, number[]>();
   const deadUntil = new Map<number, number>();
   const kills = new Map<number, number>();
+  /** Crazy mode: bombs and pickups on the map, and who is a ghost until which tick. */
+  const items = new Map<number, LandItem>();
+  const ghosts = new Map<number, number>();
+  const isGhost = (i: number) => (ghosts.get(i) ?? 0) > tick;
   /** Kill feed lines on screen. Each is added once and faded out, never rebuilt, so nothing flickers. */
   let feed: { li: HTMLLIElement; at: number; fading: boolean }[] = [];
   let myDeath: { text: string } | null = null;
@@ -152,6 +164,10 @@ export function createLandGrab(ctx: Ctx): View {
       trails.set(s.i, s.trail);
     }
     for (const [i, at] of m.dead) deadUntil.set(i, at);
+    items.clear();
+    for (const it of m.items ?? []) items.set(it.id, it);
+    ghosts.clear();
+    for (const [i, until] of m.ghosts ?? []) ghosts.set(i, until);
     tick = m.tick;
     lastTickAt = performance.now();
     if (m.tick === 0) {
@@ -224,6 +240,7 @@ export function createLandGrab(ctx: Ctx): View {
       }
       trails.delete(v);
       heads.delete(v);
+      ghosts.delete(v);
       deadUntil.set(v, m.k + landRespawnTicks(tickMs()));
       if (by) kills.set(by, (kills.get(by) ?? 0) + 1);
       const text = knockoutText(v, by, cause);
@@ -249,9 +266,51 @@ export function createLandGrab(ctx: Ctx): View {
     heads = next;
     if (heads.has(me())) myDeath = null;
     tick = m.k;
-    tickSounds(m, mi, myHead, wasHome, gained, lost);
+    // A gift or ghost you grabbed has its own sound instead of the usual one.
+    if (!(m.e && onEvents(m.e, now, mi))) tickSounds(m, mi, myHead, wasHome, gained, lost);
+    else turnSoundDir = -1;
     lastTickAt = performance.now();
     drawMini();
+  }
+
+  /** Crazy-mode happenings: show them, and say whether you picked something up. */
+  function onEvents(events: LandEvent[], now: number, mi: number): boolean {
+    let mine = false;
+    let bombs = 0;
+    let onMe = false;
+    const playing = state?.phase === 'playing';
+    for (const ev of events) {
+      if (ev.k === 'item') {
+        items.set(ev.item.id, ev.item);
+        if (ev.item.kind === 'bomb') {
+          bombs++;
+          if (mi && owner[ev.item.y * side + ev.item.x] === mi) onMe = true;
+        } else addFeed(ev.item.kind === 'gift' ? 'A 🎁 gift box dropped in!' : 'A 👻 ghost appeared!', false);
+        continue;
+      }
+      const it = items.get(ev.id);
+      items.delete(ev.id);
+      if (!it) continue;
+      if (ev.k === 'boom') {
+        const d = Math.hypot(it.x + 0.5 - camX, it.y + 0.5 - camY);
+        fx.explode(now, it.x + 0.5, it.y + 0.5, d);
+        if (playing && d < 30) play('boom');
+      } else if (ev.k === 'take') {
+        const ghost = it.kind === 'ghost';
+        if (ghost) ghosts.set(ev.i, ev.until);
+        fx.pickup(now, it.x + 0.5, it.y + 0.5, ev.i, ghost ? 'Ghost!' : 'Gift!', ev.i === mi);
+        addFeed(`${ev.i === mi ? 'You' : nameOf(ev.i)} ${ghost ? (ev.i === mi ? 'are a 👻 ghost: nobody can cut your trail!' : 'is a 👻 ghost for a bit') : 'opened a 🎁 gift box'}`, ev.i === mi);
+        if (ev.i === mi && playing) {
+          play(ghost ? 'ghost' : 'gift');
+          mine = true;
+        }
+      } else fx.poof(now, it.x + 0.5, it.y + 0.5);
+    }
+    if (bombs) {
+      addFeed(onMe ? '💣 Bombs falling on your land!' : bombs > 1 ? '💣 Bombs incoming!' : '💣 Bomb incoming!', onMe);
+      if (playing) play('bombDrop');
+    }
+    return mine;
   }
 
   /** One sound per tick for what happened to you, most important first. */
@@ -291,7 +350,7 @@ export function createLandGrab(ctx: Ctx): View {
   const FEED_MAX = 5;
 
   function addFeed(text: string, mine: boolean) {
-    const li = el('li', { className: mine ? 'mine' : '', textContent: text });
+    const li = el('li', { className: mine ? 'mine' : '' }, ...rich(text));
     hudFeed.append(li);
     feed.push({ li, at: performance.now(), fading: false });
     // Too many at once: the oldest fade out early.
@@ -326,6 +385,8 @@ export function createLandGrab(ctx: Ctx): View {
         return by ? `${victim} crashed into ${nameOf(by)}` : `${victim} crashed`;
       case Cause.Land:
         return by ? `${nameOf(by)} took all of ${victim}’s land` : `${victim} lost all their land`;
+      case Cause.Bomb:
+        return `💥 ${victim} got blown up`;
       default:
         return '';
     }
@@ -341,6 +402,8 @@ export function createLandGrab(ctx: Ctx): View {
         return by ? `You crashed into ${nameOf(by)}` : 'You crashed';
       case Cause.Land:
         return by ? `${nameOf(by)} took all your land` : 'You lost all your land';
+      case Cause.Bomb:
+        return 'Boom! A bomb got you';
       default:
         return 'Knocked out';
     }
@@ -356,6 +419,24 @@ export function createLandGrab(ctx: Ctx): View {
     mg.clearRect(0, 0, size, size);
     mg.drawImage(miniBase, 0, 0, size, size);
     const k = size / side;
+    for (const it of items.values()) {
+      const cx = (it.x + 0.5) * k;
+      const cy = (it.y + 0.5) * k;
+      mg.beginPath();
+      if (it.kind === 'bomb') {
+        mg.arc(cx, cy, Math.max(3, (BOMB_RADIUS + 0.5) * k), 0, Math.PI * 2);
+        mg.fillStyle = 'rgb(217 4 41 / .35)';
+        mg.fill();
+        mg.strokeStyle = '#d90429';
+      } else {
+        mg.arc(cx, cy, 3, 0, Math.PI * 2);
+        mg.fillStyle = it.kind === 'gift' ? GIFT : '#fff';
+        mg.fill();
+        mg.strokeStyle = INK;
+      }
+      mg.lineWidth = 1.5;
+      mg.stroke();
+    }
     for (const [i, h] of heads) {
       const mine = i === me();
       mg.fillStyle = mine ? INK : headOf(i);
@@ -425,6 +506,8 @@ export function createLandGrab(ctx: Ctx): View {
     for (const [i, t] of trails) {
       if (!heads.has(i) || t.length < 2) continue;
       const cells = new Set(t.slice(0, -1));
+      // A ghost's trail is see-through: it can't be cut.
+      g.globalAlpha = isGhost(i) ? 0.35 : 1;
       g.fillStyle = trailOf(i);
       for (const c of cells) {
         const x = c % side;
@@ -447,7 +530,10 @@ export function createLandGrab(ctx: Ctx): View {
       }
       g.strokeStyle = headOf(i);
       g.lineWidth = Math.max(1.5, cs * 0.1);
+      if (isGhost(i)) g.setLineDash([cs * 0.25, cs * 0.2]);
       g.stroke();
+      g.setLineDash([]);
+      g.globalAlpha = 1;
     }
 
     // The grid: every cell is one square, the same size as a player.
@@ -493,6 +579,8 @@ export function createLandGrab(ctx: Ctx): View {
     g.lineWidth = 3;
     g.strokeRect(ox, oy, side * cs, side * cs);
 
+    drawItems(view, a);
+
     // Heads, with names above.
     g.font = FONT;
     g.textAlign = 'center';
@@ -506,6 +594,9 @@ export function createLandGrab(ctx: Ctx): View {
       const s = cs;
       const lw = i === me() ? 3 : 2;
       fx.drawGlow(view, i, px, py);
+      // Ghosts are see-through, and flicker in their last two seconds.
+      const ghostLeft = isGhost(i) ? ((ghosts.get(i)! - tick - a) * tickMs()) / 1000 : 0;
+      g.globalAlpha = ghostLeft > 0 ? (ghostLeft < 2 && Math.floor(now / 120) % 2 ? 0.25 : 0.55) : 1;
       g.beginPath();
       g.roundRect(px - s / 2 + lw / 2, py - s / 2 + lw / 2, s - lw, s - lw, s * 0.16);
       g.fillStyle = headOf(i);
@@ -529,6 +620,7 @@ export function createLandGrab(ctx: Ctx): View {
         g.fillStyle = INK;
         g.fill();
       }
+      g.globalAlpha = 1;
       const label = i === me() ? 'You' : nameOf(i);
       g.lineWidth = 3;
       g.strokeStyle = PAPER;
@@ -538,6 +630,121 @@ export function createLandGrab(ctx: Ctx): View {
     }
     fx.drawOver(view, W, H);
     hud();
+  }
+
+  /** Bombs falling onto their red target zones, and gift boxes and ghosts bobbing, waiting to be grabbed. */
+  function drawItems(v: { g: CanvasRenderingContext2D; ox: number; oy: number; cs: number; x0: number; y0: number; x1: number; y1: number; now: number }, a: number) {
+    const { ox, oy, cs, now } = v;
+    const R = BOMB_RADIUS;
+    for (const it of items.values()) {
+      if (it.x + R < v.x0 || it.x - R > v.x1 || it.y + R < v.y0 || it.y - R > v.y1) continue;
+      const cx = ox + (it.x + 0.5) * cs;
+      const cy = oy + (it.y + 0.5) * cs;
+      if (it.kind === 'bomb') {
+        // 1 when it just appeared, 0 when it goes off.
+        const f = clamp01(((it.at - tick - a) * tickMs()) / BOMB_FUSE_MS);
+        const pulse = 0.5 + 0.5 * Math.sin(now / (40 + f * 160));
+        g.fillStyle = `rgb(217 4 41 / ${0.14 + 0.2 * pulse * (1 - f * 0.5)})`;
+        for (let y = it.y - R; y <= it.y + R; y++)
+          for (let x = it.x - R; x <= it.x + R; x++)
+            if (x >= 0 && y >= 0 && x < side && y < side && inBlast(it.x, it.y, x, y)) g.fillRect(ox + x * cs, oy + y * cs, cs + 0.5, cs + 0.5);
+        g.beginPath();
+        g.arc(cx, cy, (R + 0.5) * cs, 0, Math.PI * 2);
+        g.setLineDash([cs * 0.4, cs * 0.3]);
+        g.lineDashOffset = -now / 40;
+        g.strokeStyle = '#d90429';
+        g.lineWidth = Math.max(2, cs * 0.14);
+        g.stroke();
+        g.setLineDash([]);
+        // Crosshair and a shadow that grows as the bomb comes down.
+        g.beginPath();
+        g.moveTo(cx - cs * 0.9, cy);
+        g.lineTo(cx + cs * 0.9, cy);
+        g.moveTo(cx, cy - cs * 0.9);
+        g.lineTo(cx, cy + cs * 0.9);
+        g.lineWidth = 2;
+        g.stroke();
+        g.beginPath();
+        g.ellipse(cx, cy + cs * 0.2, cs * (0.25 + (1 - f) * 0.45), cs * (0.1 + (1 - f) * 0.18), 0, 0, Math.PI * 2);
+        g.fillStyle = 'rgb(43 45 66 / .35)';
+        g.fill();
+        drawBomb(cx, cy - easeIn(f) * cs * 9, cs * 0.55, now);
+      } else {
+        const left = ((it.at - tick - a) * tickMs()) / 1000;
+        if (left < 3 && Math.floor(now / 150) % 2) continue;
+        const bob = Math.sin(now / 260 + it.id) * cs * 0.12;
+        const glowR = cs * (0.9 + 0.25 * Math.sin(now / 200));
+        g.beginPath();
+        g.arc(cx, cy, glowR, 0, Math.PI * 2);
+        g.fillStyle = it.kind === 'gift' ? 'rgb(255 216 77 / .45)' : 'rgb(169 189 250 / .55)';
+        g.fill();
+        if (it.kind === 'gift') drawGift(cx, cy + bob, cs * 0.8);
+        else drawGhost(cx, cy + bob, cs * 0.85);
+      }
+    }
+  }
+
+  function drawBomb(x: number, y: number, r: number, now: number) {
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.fillStyle = INK;
+    g.fill();
+    g.beginPath();
+    g.arc(x - r * 0.35, y - r * 0.35, r * 0.22, 0, Math.PI * 2);
+    g.fillStyle = 'rgb(255 255 255 / .5)';
+    g.fill();
+    // Fuse and spark.
+    g.beginPath();
+    g.moveTo(x + r * 0.5, y - r * 0.75);
+    g.quadraticCurveTo(x + r * 0.9, y - r * 1.5, x + r * 1.3, y - r * 1.2);
+    g.strokeStyle = INK;
+    g.lineWidth = Math.max(1.5, r * 0.16);
+    g.stroke();
+    const sp = r * (0.3 + 0.15 * Math.sin(now / 30));
+    g.beginPath();
+    g.arc(x + r * 1.3, y - r * 1.2, sp, 0, Math.PI * 2);
+    g.fillStyle = Math.floor(now / 60) % 2 ? '#ffd84d' : '#ff8a3d';
+    g.fill();
+  }
+
+  function drawGift(x: number, y: number, s: number) {
+    const h = s / 2;
+    g.lineWidth = 2;
+    g.strokeStyle = INK;
+    g.beginPath();
+    g.roundRect(x - h, y - h * 0.6, s, h * 1.6, s * 0.1);
+    g.fillStyle = GIFT;
+    g.fill();
+    g.stroke();
+    g.fillStyle = '#ffd84d';
+    g.fillRect(x - s * 0.1, y - h * 0.6, s * 0.2, h * 1.6);
+    g.beginPath();
+    g.ellipse(x - s * 0.2, y - h * 0.75, s * 0.2, s * 0.12, -0.4, 0, Math.PI * 2);
+    g.ellipse(x + s * 0.2, y - h * 0.75, s * 0.2, s * 0.12, 0.4, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+  }
+
+  function drawGhost(x: number, y: number, s: number) {
+    const h = s / 2;
+    g.beginPath();
+    g.moveTo(x - h, y + h);
+    g.lineTo(x - h, y - h * 0.1);
+    g.arc(x, y - h * 0.1, h, Math.PI, 0);
+    g.lineTo(x + h, y + h);
+    for (let k = 1; k <= 4; k++) g.lineTo(x + h - (k * s) / 4, y + h - (k % 2 ? h * 0.3 : 0));
+    g.closePath();
+    g.fillStyle = '#fff';
+    g.fill();
+    g.lineWidth = 2;
+    g.strokeStyle = INK;
+    g.stroke();
+    g.fillStyle = INK;
+    for (const e of [-1, 1]) {
+      g.beginPath();
+      g.arc(x + e * h * 0.38, y - h * 0.15, s * 0.08, 0, Math.PI * 2);
+      g.fill();
+    }
   }
 
   let hudAt = 0;
@@ -695,6 +902,9 @@ export function createLandGrab(ctx: Ctx): View {
           el('li', { textContent: 'You never stop moving. Steer with a swipe or the arrow keys.' }),
           el('li', { textContent: 'Leave your land to draw a trail, then come back: the whole loop becomes yours, even land other players held.' }),
           el('li', { textContent: 'Run over someone’s trail to knock them out. Your own trail or a head-on crash out on open ground knocks you out too. The edge of the map just stops you until you turn.' }),
+          ...(s.settings.chaos === 'crazy'
+            ? [el('li', {}, ...rich('💥 Crazy mode: 💣 bombs fall out of the sky, so get out of the red circles. Grab a 🎁 gift box for free land, or a 👻 ghost so nobody can cut your trail for a few seconds.'))]
+            : []),
           el('li', {
             textContent:
               s.settings.loot === 'killer'
@@ -713,13 +923,14 @@ export function createLandGrab(ctx: Ctx): View {
           settingRow('Bots', chips(LAND_OPTIONS.bots, s.settings.bots as 0 | 3 | 6, (v) => (v ? String(v) : 'None'), true, (bots) => ctx.send({ t: 'settings', settings: { ...s.settings, bots } }))),
           settingRow('Speed', chips(LAND_OPTIONS.speed, s.settings.speed, (v) => SPEED_LABEL[v], true, (speed) => ctx.send({ t: 'settings', settings: { ...s.settings, speed } }))),
           settingRow('Knockouts', chips(LAND_OPTIONS.loot, s.settings.loot, (v) => LOOT_LABEL[v], true, (loot) => ctx.send({ t: 'settings', settings: { ...s.settings, loot } }))),
+          settingRow('Mode', chips(LAND_OPTIONS.chaos, s.settings.chaos ?? 'off', (v) => CHAOS_LABEL[v], true, (chaos) => ctx.send({ t: 'settings', settings: { ...s.settings, chaos } }))),
         )
       : el(
           'div',
           { className: 'settings summary' },
           el('span', { className: 'label', textContent: 'Game' }),
           el('span', {
-            textContent: `${s.settings.minutes} min · ${s.settings.bots ? `${s.settings.bots} bots` : 'no bots'} · ${SPEED_LABEL[s.settings.speed]} · ${s.settings.loot === 'killer' ? 'killer takes the land' : 'land is cleared'}`,
+            textContent: `${s.settings.minutes} min · ${s.settings.bots ? `${s.settings.bots} bots` : 'no bots'} · ${SPEED_LABEL[s.settings.speed]} · ${s.settings.loot === 'killer' ? 'killer takes the land' : 'land is cleared'}${s.settings.chaos === 'crazy' ? ' · crazy mode' : ''}`,
           }),
         );
     stageCard(
@@ -875,6 +1086,7 @@ function createFx() {
   const POP_MS = 1300;
   const GLOW_MS = 600;
   const GRAVITY = 7;
+  const BLAST_MS = 650;
 
   let crumbles: { i: number; to: number; cells: number[]; delays: Float32Array; at: number; end: number }[] = [];
   let shards: { i: number; cells: number[]; delays: Float32Array; at: number; end: number }[] = [];
@@ -887,6 +1099,7 @@ function createFx() {
   let shakeAmp = 0;
   let shakeMs = 0;
   let flashAt = -1e9;
+  let blasts: { x: number; y: number; at: number }[] = [];
 
   function burst(x: number, y: number, at: number, n: number, colors: string[], speed: number, delay = 0) {
     for (let k = 0; k < n; k++) {
@@ -955,11 +1168,34 @@ function createFx() {
       const text = k.by === k.me ? '+1 KO' : k.cause === Cause.Land ? 'Wiped out!' : 'KO!';
       pops.push({ x: hx, y: hy - 1.2, text, color: headOf(k.by), at: now, big: k.by === k.me });
       glow.set(k.by, now);
-    } else if (k.cause === Cause.Self) pops.push({ x: hx, y: hy - 1.2, text: 'Oops!', color: headOf(k.i), at: now, big: k.i === k.me });
+    } else if (k.cause === Cause.Bomb) pops.push({ x: hx, y: hy - 1.2, text: 'Boom!', color: '#ff8a3d', at: now, big: k.i === k.me });
+    else if (k.cause === Cause.Self) pops.push({ x: hx, y: hy - 1.2, text: 'Oops!', color: headOf(k.i), at: now, big: k.i === k.me });
     if (k.i === k.me) {
       flashAt = now;
       shake(now, 11, 520);
     } else if (k.by === k.me) shake(now, 5, 300);
+  }
+
+  /** A bomb goes off: a fireball over the blast zone, a shockwave and flying debris. The closer to you, the harder the shake. */
+  function explode(now: number, x: number, y: number, dist: number) {
+    blasts.push({ x, y, at: now });
+    rings.push({ x, y, at: now, color: '#ff8a3d', size: BOMB_RADIUS + 2, width: 0.6 });
+    rings.push({ x, y, at: now + 80, color: INK, size: BOMB_RADIUS + 1, width: 0.18 });
+    burst(x, y, now, 40, ['#ff8a3d', '#ffd84d', '#d90429', INK, '#fff'], 14);
+    if (dist < 14) shake(now, 10, 500);
+    else if (dist < 30) shake(now, 4, 300);
+  }
+
+  /** Someone grabbed a gift box or ghost. */
+  function pickup(now: number, x: number, y: number, i: number, text: string, mine: boolean) {
+    rings.push({ x, y, at: now, color: headOf(i), size: 3, width: 0.3 });
+    burst(x, y, now, 18, ['#ffd84d', GIFT, '#fff', headOf(i)], 7);
+    pops.push({ x, y: y - 1.2, text, color: text === 'Ghost!' ? '#fff' : '#ffd84d', at: now, big: mine });
+  }
+
+  /** A pickup nobody grabbed in time. */
+  function poof(now: number, x: number, y: number) {
+    burst(x, y, now, 10, ['#fff', '#ece5d3'], 3);
   }
 
   function shake(now: number, amp: number, ms: number) {
@@ -1074,6 +1310,21 @@ function createFx() {
   /** Over everything: the bursting head, shockwaves, confetti, "KO!" and the red flash when you're out. */
   function drawOver(v: FxView, W: number, H: number) {
     const { g, ox, oy, cs, now } = v;
+    blasts = blasts.filter((b) => now - b.at < BLAST_MS);
+    for (const b of blasts) {
+      const t = (now - b.at) / BLAST_MS;
+      const r = cs * (BOMB_RADIUS + 0.5) * (0.3 + easeOut(Math.min(1, t * 3)) * 0.7);
+      const grad = g.createRadialGradient(ox + b.x * cs, oy + b.y * cs, 0, ox + b.x * cs, oy + b.y * cs, r);
+      grad.addColorStop(0, t < 0.15 ? '#fff' : '#ffd84d');
+      grad.addColorStop(0.5, '#ff8a3d');
+      grad.addColorStop(1, 'rgb(217 4 41 / 0)');
+      g.globalAlpha = 1 - easeIn(t);
+      g.fillStyle = grad;
+      g.beginPath();
+      g.arc(ox + b.x * cs, oy + b.y * cs, r, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.globalAlpha = 1;
     ghosts = ghosts.filter((h) => now - h.at < GHOST_MS);
     for (const h of ghosts) {
       const t = (now - h.at) / GHOST_MS;
@@ -1187,10 +1438,11 @@ function createFx() {
     rings = [];
     parts = [];
     pops = [];
+    blasts = [];
     glow.clear();
     shakeMs = 0;
     flashAt = -1e9;
   }
 
-  return { knockout, shake: shakeOffset, drawUnder, drawGlow, drawOver, clear };
+  return { knockout, explode, pickup, poof, shake: shakeOffset, drawUnder, drawGlow, drawOver, clear };
 }
