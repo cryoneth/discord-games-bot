@@ -227,6 +227,10 @@ canvas.chart { position: absolute; inset: 0; width: 100%; height: 100%; backgrou
 .pos-head.long > span:first-child { color: var(--good-text); }
 .pos-head.short > span:first-child { color: var(--bad-text); }
 .pos-grid, .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+/* Fixed-width columns so ticking numbers never resize the card (keeps Close in place). */
+.pos-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pos-grid > div { min-width: 0; }
+.pos-grid .v { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pos-grid > div, .stat-grid > div { display: flex; flex-direction: column; }
 .pos-grid .k, .stat-grid .k { font-size: 11px; color: var(--muted); }
 .pos-grid .v, .stat-grid .v { font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -427,14 +431,15 @@ button.sound-btn.off { opacity: .6; }
 .acct-grid .v { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Open position card. */
-.pos-head { align-items: center; }
+.pos-head { align-items: center; height: 26px; white-space: nowrap; }
 .pos-head .tag { font-size: 12px; padding: 3px 8px; }
 .pos-asset { color: var(--muted); font-size: 14px; }
-.pos-pnl { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.pos-pnl .big { font-size: 26px; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1; }
-.pos-pnl .roe { font-size: 13px; font-weight: 700; }
+/* One line, fixed height: a longer PnL must never wrap and push the Close button down. */
+.pos-pnl { display: flex; align-items: baseline; gap: 8px; height: 30px; min-width: 0; white-space: nowrap; }
+.pos-pnl .big { flex: none; font-size: 26px; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1; }
+.pos-pnl .roe { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 700; }
 .liq-meter { display: flex; flex-direction: column; gap: 4px; }
-.liq-label { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+.liq-label { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .liq-pct { font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
 .liq-meter.high .liq-pct { color: var(--bad-text); }
 .liq-bar { height: 10px; border-radius: 6px; background: var(--panel); border: 1.5px solid var(--ink, #2b2d42); overflow: hidden; }
@@ -510,7 +515,7 @@ button.sound-btn.off { opacity: .6; }
   .cta:not(:disabled):active { transform: translate(3px, 3px); box-shadow: 0 0 0 var(--ink); }
   .cta-main { font-size: 20px; line-height: 1.1; }
   .cta-sub { font: 600 11px/1.2 system-ui, sans-serif; opacity: .85; }
-  .bar-pos { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 10px 12px; background: var(--panel); font-family: system-ui, sans-serif; }
+  .bar-pos { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; padding: 10px 12px; background: var(--panel); font-family: system-ui, sans-serif; }
   .bar-pos.long { box-shadow: inset 5px 0 0 var(--up), var(--shadow-sm); }
   .bar-pos.short { box-shadow: inset 5px 0 0 var(--down), var(--shadow-sm); }
   .bar-pnl { font-size: 18px; font-weight: 900; font-variant-numeric: tabular-nums; }
