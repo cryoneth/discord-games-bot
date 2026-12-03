@@ -254,8 +254,10 @@ button.primary.short { background: var(--down); box-shadow: 0 4px 0 color-mix(in
 .vault.farm .apr { color: var(--warn-text); }
 .vault.dead .apr { color: var(--bad-text); }
 .vault-note { font-size: 12px; color: var(--muted); }
-.vault-row { display: flex; align-items: center; gap: 6px; }
-.vault-amt { flex: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
+/* Balance on its own line, then three equal buttons that always fit the card (a big balance used to push Withdraw off the edge). */
+.vault-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: center; gap: 6px; }
+.vault-amt { grid-column: 1 / -1; font-weight: 700; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vault-row button { min-width: 0; padding-left: 4px; padding-right: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .debrief { width: 100%; background: var(--bg); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 10px; text-align: left; }
 .debrief-head { display: flex; justify-content: space-between; font-weight: 800; }
 .debrief .stat-grid { grid-template-columns: repeat(3, 1fr); }
@@ -501,7 +503,7 @@ button.sound-btn.off { opacity: .6; }
 
   .no-pos { display: flex; flex-direction: column; gap: 4px; align-items: center; text-align: center; padding: 14px 10px; color: var(--muted); font-size: 13px; border: 2px dashed rgb(43 45 66 / .25); border-radius: var(--wob-lg); }
   .no-pos strong { font-family: var(--hand); font-size: 17px; color: var(--ink); }
-  .vault-row button.small { padding: 7px 12px; }
+  .vault-row button.small { padding: 7px 4px; }
 
   /* Sticky action bar. */
   .m-action { order: 4; display: block; }
