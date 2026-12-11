@@ -67,18 +67,42 @@ button.tiny[data-armed], button.small[data-armed] { background: var(--bad); colo
 .sq { position: relative; display: grid; place-items: center; cursor: default; }
 .sq.light { background: #f3e3c3; }
 .sq.dark { background: #c49a6c; }
-.sq.last.light { background: #f1dc7a; }
-.sq.last.dark { background: #d6b552; }
+.sq { transition: background-color .15s; }
+/* Last move: tinted squares, the landing square ringed. */
+.sq.last.light { background: #f4d65e; }
+.sq.last.dark { background: #d9ae3a; }
+.sq.last-to { box-shadow: inset 0 0 0 3px rgb(43 45 66 / .28); }
 .sq.sel { background: #9fd1a8 !important; }
-.sq.movable { cursor: pointer; }
-.sq.dot::after { content: ''; width: 28%; height: 28%; border-radius: 50%; background: rgb(43 45 66 / .35); }
-.sq.cap::after { content: ''; position: absolute; inset: 4%; border-radius: 50%; border: 5px solid rgb(43 45 66 / .35); }
+/* Premove: blue, like a pencilled-in plan. */
+.sq.pre.light { background: #a9c7ef !important; }
+.sq.pre.dark { background: #7fa3d6 !important; }
+.sq.movable { cursor: grab; }
+.sq.dot::after { content: ''; width: 28%; height: 28%; border-radius: 50%; background: rgb(43 45 66 / .35); animation: cb-pop .14s ease-out; }
+.sq.cap::after { content: ''; position: absolute; inset: 4%; border-radius: 50%; border: 5px solid rgb(43 45 66 / .35); animation: cb-pop .14s ease-out; }
+.sq.premode.dot::after { background: rgb(52 96 170 / .45); }
+.sq.premode.cap::after { border-color: rgb(52 96 170 / .45); }
 .sq.dot, .sq.cap { cursor: pointer; }
-.sq.check { background: radial-gradient(circle, #ff5a6e 0%, #ff5a6e88 45%, transparent 75%) !important; }
+.sq.hover { box-shadow: inset 0 0 0 4px rgb(43 45 66 / .55); }
+.sq.check { background: radial-gradient(circle, #ff5a6e 0%, #ff5a6e88 45%, transparent 75%) !important; animation: cb-check 1s ease-in-out 2; }
 .pc {
   font-size: 10.5cqw; line-height: 1; pointer-events: none; position: relative; z-index: 1;
   font-family: 'Segoe UI Symbol', 'Noto Sans Symbols 2', 'DejaVu Sans', 'Apple Symbols', serif;
+  transition: transform .12s ease-out; -webkit-user-select: none; user-select: none;
 }
+.pc.moving { z-index: 3; }
+.pc.taken { position: absolute; z-index: 2; }
+.sq.sel .pc { transform: scale(1.08); }
+@media (hover: hover) { .cb.live .sq.movable:hover .pc { transform: translateY(-3%) scale(1.06); } }
+.sq.lifted .pc { opacity: .3; }
+/* The piece under your finger while dragging. */
+.pc.cb-ghost {
+  position: fixed; left: 0; top: 0; z-index: 1000; display: grid; place-items: center; transition: none;
+  filter: drop-shadow(0 6px 6px rgb(43 45 66 / .35)); will-change: transform;
+}
+@keyframes cb-pop { from { transform: scale(0); opacity: 0; } }
+@keyframes cb-check { 50% { filter: brightness(1.25) saturate(1.3); } }
+@keyframes cp-in { from { transform: scale(.85); opacity: 0; } 60% { transform: scale(1.04); } }
+@keyframes cp-flash { from { background: var(--hl); } }
 .pc.w { color: #fffdf6; -webkit-text-stroke: 1.2px #2b2d42; paint-order: stroke fill; text-shadow: 0 1px 0 #2b2d42; }
 .pc.b { color: #2b2d42; -webkit-text-stroke: .6px #2b2d42; }
 .coord { position: absolute; font: 700 2.1cqw/1 system-ui, sans-serif; opacity: .7; pointer-events: none; }
@@ -98,7 +122,16 @@ button.promo-pick.w { color: #fffdf6; -webkit-text-stroke: 1.2px #2b2d42; paint-
 .cp-dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--ink); flex: none; }
 .cp-dot.w { background: #fffdf6; }
 .cp-dot.b { background: #2b2d42; }
-.cp-name { flex: 1; min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.cp-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cp-name { min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Pieces this side has taken, then its material lead. */
+.cp-caps { display: flex; align-items: center; min-height: 14px; overflow: hidden; white-space: nowrap; }
+.cp-caps .cap { font: 15px/1 'Segoe UI Symbol', 'Noto Sans Symbols 2', 'DejaVu Sans', 'Apple Symbols', serif; margin-right: -5px; }
+.cp-caps .cap.gap { margin-left: 7px; }
+.cp-caps .cap.w { color: #fffdf6; -webkit-text-stroke: .8px #2b2d42; paint-order: stroke fill; }
+.cp-caps .cap.b { color: #2b2d42; }
+.cp-lead { margin-left: 10px; font-size: 12px; font-weight: 800; color: var(--muted); }
 .cp-tag { font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; }
 .cp-tag.away { color: var(--bad-text); }
 .cp-tag.pts { color: var(--good-text); }
@@ -108,14 +141,21 @@ button.promo-pick.w { color: #fffdf6; -webkit-text-stroke: 1.2px #2b2d42; paint-
 .cp-bar.active .cp-clock.low { background: var(--bad); color: #fff; }
 
 .cp-side { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.cp-result.fresh { animation: cp-in .4s ease-out; }
+.cp-pre { background: #dbe7f8; border-radius: 10px; padding: 6px 10px; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.cp-pre span { flex: 1; }
 .cp-result { text-align: center; border: 2.5px solid var(--ink); border-radius: var(--wob-lg); background: var(--hl-soft); padding: 10px; }
 .cp-result .big { font: 700 32px/1 var(--hand); }
 .cp-first, .cp-offer { background: var(--panel-2); border-radius: 10px; padding: 8px 10px; font-size: 14px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .cp-first .countdown { font-weight: 800; color: var(--bad-text); }
 .cp-offer span { flex: 1 0 100%; }
-.cp-moves { flex: 1; min-height: 60px; overflow-y: auto; margin: 0; padding: 4px 6px 4px 34px; background: var(--panel-2); border-radius: 10px; font: 14px/1.6 ui-monospace, 'SF Mono', Menlo, monospace; -webkit-user-select: text; user-select: text; }
-.cp-moves li { display: grid; grid-template-columns: 1fr 1fr; }
-.cp-moves li::marker { color: var(--muted); }
+.cp-moves { flex: 1; min-height: 60px; overflow-y: auto; margin: 0; padding: 4px 6px; list-style: none; background: var(--panel-2); border-radius: 10px; font: 14px/1.6 ui-monospace, 'SF Mono', Menlo, monospace; -webkit-user-select: text; user-select: text; }
+.cp-moves li { display: grid; grid-template-columns: 2.6em 1fr 1fr; align-items: center; }
+.cp-moves li.empty { display: block; color: var(--muted); font-family: inherit; }
+.cp-moves .mn { color: var(--muted); text-align: right; padding-right: 6px; }
+.cp-moves .mw, .cp-moves .mb { padding: 0 4px; border-radius: 5px; justify-self: start; }
+.cp-moves .cur { background: var(--hl-soft); font-weight: 800; box-shadow: inset 0 0 0 1.5px var(--ink); }
+.cp-moves .cur.new { animation: cp-flash .6s ease-out; }
 .cp-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .cp-mod { border-top: 2px dashed color-mix(in srgb, var(--ink) 30%, transparent); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
 
@@ -128,9 +168,9 @@ button.promo-pick.w { color: #fffdf6; -webkit-text-stroke: 1.2px #2b2d42; paint-
   .cp-side { flex: none; }
   .cp-side { gap: 6px; }
   /* Moves become one scrolling line under the board. */
-  .cp-moves { flex: none; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; white-space: nowrap; padding: 4px 8px; gap: 10px; list-style-position: inside; }
-  .cp-moves li { display: list-item; flex: none; }
-  .cp-moves li span + span { margin-left: 6px; }
+  .cp-moves { flex: none; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; white-space: nowrap; padding: 4px 8px; gap: 8px; }
+  .cp-moves li { display: flex; flex: none; gap: 2px; }
+  .cp-moves .mn { padding-right: 2px; }
   .cp-clock { font-size: 18px; min-width: 70px; padding: 3px 8px; }
   .t-hint { margin-left: 0; }
   .cl-box .row { flex-direction: column; align-items: stretch; gap: 4px; }
@@ -140,4 +180,8 @@ button.promo-pick.w { color: #fffdf6; -webkit-text-stroke: 1.2px #2b2d42; paint-
 }
 @media (max-height: 500px) and (orientation: landscape) {
   .chess-play { grid-template-columns: minmax(0, 1fr) 220px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sq.dot::after, .sq.cap::after, .sq.check, .cp-result.fresh, .cp-moves .cur.new { animation: none; }
+  .pc { transition: none; }
 }

@@ -16,31 +16,17 @@ import {
   type TourneySettings,
   type TourneyView,
 } from '../../../src/shared/chess';
+import { applyMove, capturedPieces, castleFor, castlingOf, FILES, parseFen, premoveTargets, type Piece, type Pieces } from './chess-logic';
 import { button, chips, chatToast, el, renderPlayers, settingRow, shell, type Ctx, type Shell, type View } from '../core';
 
 // Solid glyphs for both colours (styled white or black); U+FE0E keeps them from turning into emoji.
 const GLYPH: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
 const PIECE_NAME: Record<string, string> = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
-const FILES = 'abcdefgh';
+const glyph = (t: string) => GLYPH[t]! + '\uFE0E';
+/** How long a piece takes to slide to its square. */
+const SLIDE_MS = 190;
 
-type Piece = { type: string; color: Color };
-
-/** Piece placement from the first field of a FEN. */
-function parseFen(fen: string): Map<string, Piece> {
-  const out = new Map<string, Piece>();
-  const rows = fen.split(' ')[0]!.split('/');
-  rows.forEach((row, r) => {
-    let f = 0;
-    for (const ch of row) {
-      if (/\d/.test(ch)) f += Number(ch);
-      else {
-        out.set(`${FILES[f]}${8 - r}`, { type: ch.toLowerCase(), color: ch === ch.toUpperCase() ? 'w' : 'b' });
-        f++;
-      }
-    }
-  });
-  return out;
-}
+type Anim = { from: string; to: string; slide: boolean; rook: [string, string] | null; captured: { sq: string; piece: Piece } | null };
 
 function fmtClock(ms: number): string {
   const t = Math.max(0, ms);
@@ -94,8 +80,18 @@ export function createChess(ctx: Ctx): View {
   let boardAt = 0;
   let ticker = 0;
   let selected: string | null = null;
-  let promo: { from: string; to: string } | null = null;
+  let promo: { from: string; to: string; dragged: boolean } | null = null;
   let flipped = false;
+  /** A move queued while it's the opponent's turn, played the moment it's ours. */
+  let premove: { from: string; to: string } | null = null;
+  /** Our move as shown before the server confirms it. */
+  let optimistic: { ply: number; pieces: Pieces; last: [string, string] } | null = null;
+  let optimisticTimer = 0;
+  /** Moves to animate on the next draw. */
+  let anims: Anim[] = [];
+  let justEnded = false;
+  let drag: { from: string; pointerId: number; x0: number; y0: number; ghost: HTMLElement | null; wasSelected: boolean; hover: string | null } | null = null;
+  let gridEl: HTMLElement | null = null;
   // Lobby choices, kept across re-renders.
   let tc: TimeControl = DEFAULT_TC;
   let color: 'random' | Color = 'random';
@@ -333,7 +329,7 @@ export function createChess(ctx: Ctx): View {
   // ── Board ────────────────────────────────────────────────────────────────
 
   /** Move, capture and check sounds, a fanfare when a game opens, and a win/lose tune at the end. */
-  function boardSound(prev: BoardView | MyBoardView | null, next: BoardView | MyBoardView | null) {
+  function boardSound(prev: BoardView | MyBoardView | null, next: BoardView | MyBoardView | null, confirmed: boolean) {
     if (!next) return;
     if (!prev || prev.id !== next.id) {
       if (next.result === '*' && next.moves.length === 0) play('start');
@@ -346,6 +342,8 @@ export function createChess(ctx: Ctx): View {
       return;
     }
     if (next.moves.length > prev.moves.length) {
+      // Our own move already made its sound when we played it.
+      if (confirmed) return void (next.check && play('check'));
       const san = next.moves[next.moves.length - 1] ?? '';
       play(next.check ? 'check' : san.includes('x') ? 'capture' : 'move');
     }
@@ -360,46 +358,225 @@ export function createChess(ctx: Ctx): View {
     return flipped ? (c === 'w' ? 'b' : 'w') : c;
   }
 
+  /** We're a player in a game that's still on. */
+  function canPlay(b = board): b is MyBoardView {
+    return isMine(b) && b.result === '*' && !b.reason;
+  }
+
+  /** It's our turn and our last move isn't still on its way. */
+  function myTurnNow(): boolean {
+    return canPlay(board) && board.turn === board.color && !optimistic;
+  }
+
+  function shownPieces(): Pieces {
+    return optimistic?.pieces ?? parseFen(board!.fen);
+  }
+
   function legalFrom(sq: string): string[] {
     return isMine(board) ? board.legal.filter((m) => m.startsWith(sq)) : [];
   }
 
-  function tryMove(from: string, to: string) {
-    const moves = legalFrom(from).filter((m) => m.slice(2, 4) === to);
-    if (!moves.length) return false;
-    if (moves.length > 1 || moves[0]!.length === 5) {
-      promo = { from, to };
-      selected = null;
-      renderBoard();
-      return true;
-    }
-    send({ t: 'move', uci: moves[0]! });
-    selected = null;
-    return true;
+  /** Where the piece on `sq` can go now, or could go as a premove. */
+  function targetsFor(sq: string): string[] {
+    if (myTurnNow()) return legalFrom(sq).map((m) => m.slice(2, 4));
+    if (canPlay(board)) return premoveTargets(shownPieces(), sq, castlingOf(board.fen));
+    return [];
   }
 
-  function onSquare(sq: string) {
-    const b = board;
-    if (!b || !isMine(b) || b.result !== '*' || b.reason) return;
-    if (selected && selected !== sq && tryMove(selected, sq)) return;
-    selected = selected === sq || legalFrom(sq).length === 0 ? null : sq;
+  /** Our piece that can be picked up: movable now, or any of ours while waiting (premove). */
+  function canPick(sq: string): boolean {
+    if (!canPlay(board)) return false;
+    if (shownPieces().get(sq)?.color !== board.color) return false;
+    return myTurnNow() ? legalFrom(sq).length > 0 : true;
+  }
+
+  /** Sends a move and shows it right away; the server's board confirms it. */
+  function playMove(uci: string, dragged: boolean) {
+    const b = board as MyBoardView;
+    const from = uci.slice(0, 2);
+    const to = uci.slice(2, 4);
+    const res = applyMove(shownPieces(), from, to, uci[4] ?? 'q');
+    send({ t: 'move', uci });
+    optimistic = { ply: b.moves.length, pieces: res.pieces, last: [from, to] };
+    clearTimeout(optimisticTimer);
+    // If the server never confirms (it refused the move), fall back to its board.
+    optimisticTimer = window.setTimeout(() => {
+      optimistic = null;
+      if (board) render();
+    }, 4000);
+    anims = [{ from, to, slide: !dragged, rook: res.rook, captured: res.captured }];
+    play(res.captured ? 'capture' : 'move');
+    selected = null;
+    promo = null;
+  }
+
+  /** Tries from→to as a move (our turn) or a premove (theirs). True if it was taken. */
+  function attempt(from: string, to: string, dragged: boolean): boolean {
+    const pieces = shownPieces();
+    to = castleFor(pieces, from, to) ?? to;
+    if (myTurnNow()) {
+      const moves = legalFrom(from).filter((m) => m.slice(2, 4) === to);
+      if (!moves.length) return false;
+      if (moves.length > 1 || moves[0]!.length === 5) {
+        promo = { from, to, dragged };
+        selected = null;
+        render();
+        return true;
+      }
+      playMove(moves[0]!, dragged);
+      render();
+      return true;
+    }
+    if (canPlay(board) && premoveTargets(pieces, from, castlingOf(board.fen)).includes(to)) {
+      premove = { from, to };
+      selected = null;
+      play('click');
+      render();
+      return true;
+    }
+    return false;
+  }
+
+  /** Plays the queued premove if it's our turn and it turned out legal; drops it otherwise. */
+  function firePremove() {
+    if (!premove || !canPlay(board) || board.turn !== board.color || optimistic) return;
+    const p = premove;
+    premove = null;
+    // Pawns reaching the end become queens.
+    const uci = board.legal.find((m) => m.slice(0, 4) === p.from + p.to && (m.length === 4 || m[4] === 'q'));
+    if (uci) playMove(uci, false);
+  }
+
+  const squareAt = (x: number, y: number) => document.elementFromPoint(x, y)?.closest<HTMLElement>('.cb .sq')?.dataset.sq ?? null;
+  const cellOf = (sq: string) => gridEl?.querySelector<HTMLElement>(`[data-sq="${sq}"]`) ?? null;
+
+  function onPress(sq: string, e: PointerEvent) {
+    if (!canPlay(board) || promo) return;
+    // While waiting, tapping another of our pieces picks it (dragging onto it premoves a recapture).
+    const switching = !myTurnNow() && canPick(sq);
+    if (selected && selected !== sq && !switching && attempt(selected, sq, false)) return;
+    if (canPick(sq)) {
+      const wasSelected = selected === sq;
+      selected = sq;
+      premove = null;
+      drag = { from: sq, pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, ghost: null, wasSelected, hover: null };
+      window.addEventListener('pointermove', onDragMove);
+      window.addEventListener('pointerup', onDragEnd);
+      window.addEventListener('pointercancel', onDragEnd);
+    } else {
+      selected = null;
+      premove = null;
+    }
     renderBoard();
   }
 
-  function sideBar(c: Color) {
+  function onDragMove(e: PointerEvent) {
+    const d = drag;
+    if (!d || e.pointerId !== d.pointerId) return;
+    if (!d.ghost) {
+      if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 6) return;
+      const cell = cellOf(d.from);
+      const pc = cell?.querySelector<HTMLElement>('.pc');
+      if (!cell || !pc) return;
+      const size = cell.getBoundingClientRect().width;
+      const g = pc.cloneNode(true) as HTMLElement;
+      g.className = `${pc.className} cb-ghost`;
+      g.style.fontSize = getComputedStyle(pc).fontSize;
+      g.style.width = g.style.height = `${size}px`;
+      document.body.append(g);
+      d.ghost = g;
+      cell.classList.add('lifted');
+    }
+    d.ghost.style.transform = `translate(${e.clientX}px, ${e.clientY}px) translate(-50%, -55%) scale(1.2)`;
+    const over = squareAt(e.clientX, e.clientY);
+    if (over !== d.hover) {
+      gridEl?.querySelector('.sq.hover')?.classList.remove('hover');
+      if (over && over !== d.from) cellOf(over)?.classList.add('hover');
+      d.hover = over;
+    }
+  }
+
+  function endDrag() {
+    window.removeEventListener('pointermove', onDragMove);
+    window.removeEventListener('pointerup', onDragEnd);
+    window.removeEventListener('pointercancel', onDragEnd);
+    drag?.ghost?.remove();
+    drag = null;
+  }
+
+  function onDragEnd(e: PointerEvent) {
+    const d = drag;
+    if (!d || e.pointerId !== d.pointerId) return;
+    const dragged = Boolean(d.ghost);
+    endDrag();
+    const to = e.type === 'pointerup' ? squareAt(e.clientX, e.clientY) : null;
+    if (to && to !== d.from && attempt(d.from, to, dragged)) return;
+    // A tap on the piece that was already picked puts it down again.
+    if (!dragged && to === d.from && d.wasSelected) selected = null;
+    renderBoard();
+  }
+
+  /** Slides pieces into place, the rook too when castling, and fades out what was taken. */
+  function runAnims() {
+    const list = anims;
+    anims = [];
+    if (!gridEl || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const slide = (from: string, to: string) => {
+      const a = cellOf(from)?.getBoundingClientRect();
+      const toCell = cellOf(to);
+      const pc = toCell?.querySelector<HTMLElement>('.pc');
+      if (!a || !toCell || !pc) return;
+      const b = toCell.getBoundingClientRect();
+      pc.classList.add('moving');
+      pc.animate([{ transform: `translate(${a.left - b.left}px, ${a.top - b.top}px)` }, { transform: 'none' }], { duration: SLIDE_MS, easing: 'cubic-bezier(.3,.7,.2,1)' }).onfinish = () => pc.classList.remove('moving');
+    };
+    for (const a of list) {
+      if (a.captured) {
+        const cell = cellOf(a.captured.sq);
+        if (cell) {
+          const ghost = el('span', { className: `pc ${a.captured.piece.color} taken`, textContent: glyph(a.captured.piece.type) });
+          cell.append(ghost);
+          ghost.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.4) rotate(-25deg)' }], { duration: SLIDE_MS + 120, delay: a.slide ? SLIDE_MS * 0.6 : 0, easing: 'ease-in', fill: 'backwards' }).onfinish = () => ghost.remove();
+        }
+      }
+      if (a.slide) slide(a.from, a.to);
+      if (a.rook) slide(a.rook[0], a.rook[1]);
+    }
+  }
+
+  function sideBar(c: Color, caps: ReturnType<typeof capturedPieces>) {
     const b = board!;
     const s = c === 'w' ? b.white : b.black;
     const clock = el('div', { className: 'cp-clock' });
     clockEls.push({ el: clock, side: c });
-    const active = b.result === '*' && !b.reason && b.turn === c;
+    const active = b.result === '*' && !b.reason && (optimistic ? b.turn !== c : b.turn === c);
+    // What this side has taken, grouped by piece, and its material lead.
+    const taken = caps.takenBy[c];
+    const lead = c === 'w' ? caps.diff : -caps.diff;
+    const tray = el('span', { className: 'cp-caps' });
+    let prev = '';
+    for (const t of taken) {
+      tray.append(el('span', { className: `cap ${c === 'w' ? 'b' : 'w'}${t !== prev && prev ? ' gap' : ''}`, textContent: glyph(t), title: PIECE_NAME[t]! }));
+      prev = t;
+    }
+    if (lead > 0) tray.append(el('span', { className: 'cp-lead', textContent: `+${lead}` }));
     return el(
       'div',
       { className: `cp-bar${active ? ' active' : ''}` },
       el('span', { className: `cp-dot ${c}` }),
-      el('span', { className: 'cp-name', textContent: s.name, title: s.name }),
-      s.berserk ? el('span', { className: 'cp-tag', title: 'Berserk' }, icon('bolt', 'inline')) : '',
-      !s.online && b.result === '*' ? el('span', { className: 'cp-tag away', textContent: 'left' }) : '',
-      b.points ? el('span', { className: 'cp-tag pts', textContent: `+${b.points[c]}` }) : '',
+      el(
+        'div',
+        { className: 'cp-who' },
+        el(
+          'div',
+          { className: 'cp-line' },
+          el('span', { className: 'cp-name', textContent: s.name, title: s.name }),
+          s.berserk ? el('span', { className: 'cp-tag', title: 'Berserk' }, icon('bolt', 'inline')) : '',
+          !s.online && b.result === '*' ? el('span', { className: 'cp-tag away', textContent: 'left' }) : '',
+          b.points ? el('span', { className: 'cp-tag pts', textContent: `+${b.points[c]}` }) : '',
+        ),
+        tray,
+      ),
       clock,
     );
   }
@@ -410,14 +587,17 @@ export function createChess(ctx: Ctx): View {
     // Keep the host from leaving to the game picker mid-board; "← Back" returns to the chess lobby first.
     ctx.showBack(false);
     clockEls.length = 0;
-    const pieces = parseFen(b.fen);
+    const pieces = shownPieces();
     const bottom = bottomColor();
     const top: Color = bottom === 'w' ? 'b' : 'w';
     const mine = isMine(b) ? b : null;
-    const targets = new Set(selected ? legalFrom(selected).map((m) => m.slice(2, 4)) : []);
-    const kingInCheck = b.check ? [...pieces].find(([, p]) => p.type === 'k' && p.color === b.turn)?.[0] : undefined;
+    const preMode = canPlay(b) && !myTurnNow();
+    const targets = new Set(selected ? targetsFor(selected) : []);
+    const last = optimistic?.last ?? b.last;
+    const kingInCheck = b.check && !optimistic ? [...pieces].find(([, p]) => p.type === 'k' && p.color === b.turn)?.[0] : undefined;
 
-    const grid = el('div', { className: 'cb', role: 'grid' });
+    const grid = el('div', { className: `cb${canPlay(b) ? ' live' : ''}`, role: 'grid' });
+    gridEl = grid;
     for (let r = 0; r < 8; r++) {
       for (let f = 0; f < 8; f++) {
         const file = bottom === 'w' ? f : 7 - f;
@@ -425,31 +605,34 @@ export function createChess(ctx: Ctx): View {
         const sq = `${FILES[file]}${rank}`;
         const p = pieces.get(sq);
         const cls = ['sq', (file + rank) % 2 === 1 ? 'dark' : 'light'];
-        if (b.last && (b.last[0] === sq || b.last[1] === sq)) cls.push('last');
+        if (last && (last[0] === sq || last[1] === sq)) cls.push('last', last[0] === sq ? 'last-from' : 'last-to');
+        if (premove && (premove.from === sq || premove.to === sq)) cls.push('pre');
         if (selected === sq) cls.push('sel');
         if (targets.has(sq)) cls.push(p ? 'cap' : 'dot');
+        if (preMode && targets.has(sq)) cls.push('premode');
         if (kingInCheck === sq) cls.push('check');
-        if (mine && p?.color === mine.color && mine.legal.some((m) => m.startsWith(sq))) cls.push('movable');
+        if (p && mine && p.color === mine.color && canPick(sq)) cls.push('movable');
+        if (drag?.ghost && drag.from === sq) cls.push('lifted');
         const cell = el('div', { className: cls.join(' ') });
         cell.dataset.sq = sq;
-        if (p) cell.append(el('span', { className: `pc ${p.color}`, textContent: GLYPH[p.type]! + '︎', title: `${p.color === 'w' ? 'White' : 'Black'} ${PIECE_NAME[p.type]}` }));
+        if (p) cell.append(el('span', { className: `pc ${p.color}`, textContent: glyph(p.type), title: `${p.color === 'w' ? 'White' : 'Black'} ${PIECE_NAME[p.type]}` }));
         if (f === 0) cell.append(el('span', { className: 'coord rank', textContent: String(rank) }));
         if (r === 7) cell.append(el('span', { className: 'coord file', textContent: FILES[file]! }));
         grid.append(cell);
       }
     }
-    // Tap to select then tap a target, or press on a piece and release on the target.
-    let downSq: string | null = null;
+    // Tap a piece then a square, or drag it there. While it's their turn, the same sets up a premove.
     grid.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
       const sq = (e.target as HTMLElement).closest<HTMLElement>('.sq')?.dataset.sq;
-      if (!sq) return;
-      downSq = sq;
-      onSquare(sq);
+      if (sq) onPress(sq, e);
     });
-    grid.addEventListener('pointerup', (e) => {
-      const target = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('.sq')?.dataset.sq;
-      if (downSq && target && target !== downSq && selected === downSq) tryMove(downSq, target);
-      downSq = null;
+    // Right-click clears a selection or premove.
+    grid.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      selected = null;
+      premove = null;
+      renderBoard();
     });
 
     const boardWrap = el('div', { className: 'cb-wrap' }, grid);
@@ -461,10 +644,10 @@ export function createChess(ctx: Ctx): View {
           { className: 'cb-promo' },
           el('div', { className: 'cb-promo-box' }, el('span', { textContent: 'Promote to' }),
             ...(['q', 'r', 'b', 'n'] as const).map((t) =>
-              button(GLYPH[t]! + '︎', () => {
-                send({ t: 'move', uci: p.from + p.to + t });
+              button(glyph(t), () => {
+                if (myTurnNow()) playMove(p.from + p.to + t, p.dragged);
                 promo = null;
-                renderBoard();
+                render();
               }, `promo-pick ${mine?.color ?? 'w'}`),
             ),
             button('Cancel', () => ((promo = null), renderBoard()), 'small'),
@@ -483,13 +666,17 @@ export function createChess(ctx: Ctx): View {
         const won = (b.result === '1-0') === (mine.color === 'w');
         line = `${b.result === '1/2-1/2' ? 'Draw' : won ? 'You won!' : 'You lost'} · ${line}`;
       }
-      side.push(el('div', { className: 'cp-result' }, el('div', { className: 'big', textContent: res }), el('div', { textContent: line })));
+      side.push(el('div', { className: `cp-result${justEnded ? ' fresh' : ''}` }, el('div', { className: 'big', textContent: res }), el('div', { textContent: line })));
+      justEnded = false;
       if (b.tourneyId && mine) side.push(el('p', { className: 'cl-note', textContent: 'Your next game starts by itself as soon as someone you haven’t just played is free, unless you pause.' }));
     } else if (b.firstMoveBy) {
       const c = el('span', { className: 'countdown' });
       c.dataset.at = String(b.firstMoveBy);
       c.dataset.style = 'secs';
       side.push(el('div', { className: 'cp-first' }, `${b.turn === 'w' ? 'White' : 'Black'} to make a first move: `, c));
+    }
+    if (premove && !over) {
+      side.push(el('div', { className: 'cp-pre' }, el('span', { textContent: `Premove ${premove.from}→${premove.to}` }), button('Cancel', () => ((premove = null), renderBoard()), 'tiny')));
     }
     if (b.drawOffer && !over) {
       if (mine && b.drawOffer !== mine.color) {
@@ -500,10 +687,15 @@ export function createChess(ctx: Ctx): View {
         );
       } else side.push(el('div', { className: 'cp-offer', textContent: `${b.drawOffer === 'w' ? 'White' : 'Black'} offered a draw.` }));
     }
+    // Numbered moves, the latest one marked.
     const moves = el('ol', { className: 'cp-moves' });
+    const lastPly = b.moves.length - 1;
+    const fresh = anims.length > 0;
     for (let i = 0; i < b.moves.length; i += 2) {
-      moves.append(el('li', {}, el('span', { className: 'mw', textContent: b.moves[i]! }), el('span', { className: 'mb', textContent: b.moves[i + 1] ?? '' })));
+      const ply = (j: number, cls: string) => el('span', { className: `${cls}${j === lastPly ? ` cur${fresh ? ' new' : ''}` : ''}`, textContent: b.moves[j] ?? '' });
+      moves.append(el('li', {}, el('span', { className: 'mn', textContent: `${i / 2 + 1}.` }), ply(i, 'mw'), ply(i + 1, 'mb')));
     }
+    if (!b.moves.length) moves.append(el('li', { className: 'empty', textContent: 'No moves yet' }));
     side.push(moves);
     const actions = el('div', { className: 'cp-actions' });
     if (mine && !over) {
@@ -519,15 +711,18 @@ export function createChess(ctx: Ctx): View {
       side.push(el('div', { className: 'cp-mod' }, el('div', { className: 'settings-title', textContent: 'Moderator' }), el('div', { className: 'cp-actions' }, verdict('abort', 'Abort'), verdict('1-0', 'White wins'), verdict('0-1', 'Black wins'), verdict('draw', 'Draw'))));
     }
 
+    const caps = capturedPieces(pieces);
     ui.stage.replaceChildren(
       el(
         'div',
         { className: 'chess-play' },
-        el('div', { className: 'cp-board-area' }, el('div', { className: 'cp-col' }, sideBar(top), boardWrap, sideBar(bottom))),
+        el('div', { className: 'cp-board-area' }, el('div', { className: 'cp-col' }, sideBar(top, caps), boardWrap, sideBar(bottom, caps))),
         el('div', { className: 'cp-side' }, ...side),
       ),
     );
     moves.scrollTop = moves.scrollHeight;
+    moves.scrollLeft = moves.scrollWidth;
+    runAnims();
     tick();
   }
 
@@ -544,7 +739,7 @@ export function createChess(ctx: Ctx): View {
     if (b) {
       const mine = isMine(b);
       const over = b.result !== '*' || Boolean(b.reason);
-      ui.status.textContent = over ? 'Game over' : mine ? (b.turn === myColor() ? 'Your move' : 'Their move') : 'Watching';
+      ui.status.textContent = over ? 'Game over' : mine ? (myTurnNow() ? 'Your move' : 'Their move') : 'Watching';
       ui.center.textContent = `${b.white.name} vs ${b.black.name}`;
     } else {
       ui.status.textContent = 'Chess';
@@ -595,6 +790,8 @@ export function createChess(ctx: Ctx): View {
     },
     unmount() {
       clearInterval(ticker);
+      clearTimeout(optimisticTimer);
+      endDrag();
     },
     onMessage(m) {
       switch (m.t) {
@@ -607,18 +804,38 @@ export function createChess(ctx: Ctx): View {
           break;
         }
         case 'board': {
+          const prev = board;
           const next = m.board as BoardView | MyBoardView | null;
-          boardSound(board, next);
-          if (!next || next.id !== board?.id) {
+          let confirmed = false;
+          anims = [];
+          if (!next || next.id !== prev?.id) {
             selected = null;
             promo = null;
+            premove = null;
+            optimistic = null;
             flipped = false;
-          } else if (selected && !(isMine(next) && next.legal.some((x) => x.startsWith(selected!)))) selected = null;
+          } else {
+            if (optimistic && next.moves.length > optimistic.ply) {
+              confirmed = next.moves.length === optimistic.ply + 1 && next.last?.[0] === optimistic.last[0] && next.last?.[1] === optimistic.last[1];
+              optimistic = null;
+              clearTimeout(optimisticTimer);
+            }
+            // Their move (or ours from another device): slide it in.
+            if (!confirmed && next.moves.length === prev.moves.length + 1 && next.last) {
+              const res = applyMove(parseFen(prev.fen), next.last[0], next.last[1]);
+              anims = [{ from: next.last[0], to: next.last[1], slide: true, rook: res.rook, captured: res.captured }];
+            }
+            if (prev.result === '*' && !prev.reason && (next.result !== '*' || next.reason)) justEnded = true;
+          }
+          boardSound(prev, next, confirmed);
           board = next;
           if (board) {
             ctx.setClock(board.now);
             boardAt = ctx.now();
-          }
+            if (!canPlay(board)) premove = null;
+            firePremove();
+            if (selected && !canPick(selected)) selected = null;
+          } else endDrag();
           render();
           break;
         }
