@@ -175,3 +175,95 @@ export function premoveTargets(pieces: Pieces, from: string, castling = 'KQkq'):
   out.delete(from);
   return [...out];
 }
+
+const KNIGHT = [[1, 2], [2, 1], [2, -1], [1, -2], [-1, -2], [-2, -1], [-2, 1], [-1, 2]] as const;
+const STRAIGHT = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+const DIAG = [[1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
+
+/** Whether `by` attacks `sq` on this board. */
+export function attacked(pieces: Pieces, sq: string, by: Color): boolean {
+  const f0 = fileOf(sq);
+  const r0 = rankOf(sq);
+  const at = (f: number, r: number) => (onBoard(f, r) ? pieces.get(sqName(f, r)) : undefined);
+  const is = (p: Piece | undefined, types: string) => p?.color === by && types.includes(p.type);
+  const dir = by === 'w' ? 1 : -1;
+  if (is(at(f0 - 1, r0 - dir), 'p') || is(at(f0 + 1, r0 - dir), 'p')) return true;
+  if (KNIGHT.some(([df, dr]) => is(at(f0 + df, r0 + dr), 'n'))) return true;
+  if ([...STRAIGHT, ...DIAG].some(([df, dr]) => is(at(f0 + df, r0 + dr), 'k'))) return true;
+  const slide = (dirs: readonly (readonly [number, number])[], types: string) =>
+    dirs.some(([df, dr]) => {
+      for (let i = 1; i < 8; i++) {
+        const f = f0 + df * i;
+        const r = r0 + dr * i;
+        if (!onBoard(f, r)) return false;
+        const p = pieces.get(sqName(f, r));
+        if (p) return is(p, types);
+      }
+      return false;
+    });
+  return slide(STRAIGHT, 'rq') || slide(DIAG, 'bq');
+}
+
+/** Squares a piece reaches by how it moves, blockers included, ignoring whether its king is left in check. */
+export function pseudoTargets(pieces: Pieces, from: string): string[] {
+  const p = pieces.get(from);
+  if (!p) return [];
+  const f0 = fileOf(from);
+  const r0 = rankOf(from);
+  const out: string[] = [];
+  const free = (f: number, r: number) => onBoard(f, r) && !pieces.has(sqName(f, r));
+  const enemy = (f: number, r: number) => onBoard(f, r) && pieces.get(sqName(f, r))?.color === (p.color === 'w' ? 'b' : 'w');
+  const step = (f: number, r: number) => (free(f, r) || enemy(f, r)) && out.push(sqName(f, r));
+  const ray = (dirs: readonly (readonly [number, number])[]) => {
+    for (const [df, dr] of dirs) {
+      for (let i = 1; i < 8; i++) {
+        const f = f0 + df * i;
+        const r = r0 + dr * i;
+        if (free(f, r)) out.push(sqName(f, r));
+        else {
+          if (enemy(f, r)) out.push(sqName(f, r));
+          break;
+        }
+      }
+    }
+  };
+  switch (p.type) {
+    case 'p': {
+      const dir = p.color === 'w' ? 1 : -1;
+      if (free(f0, r0 + dir)) {
+        out.push(sqName(f0, r0 + dir));
+        if (r0 === (p.color === 'w' ? 2 : 7) && free(f0, r0 + 2 * dir)) out.push(sqName(f0, r0 + 2 * dir));
+      }
+      for (const df of [-1, 1]) if (enemy(f0 + df, r0 + dir)) out.push(sqName(f0 + df, r0 + dir));
+      break;
+    }
+    case 'n':
+      KNIGHT.forEach(([df, dr]) => step(f0 + df, r0 + dr));
+      break;
+    case 'k':
+      [...STRAIGHT, ...DIAG].forEach(([df, dr]) => step(f0 + df, r0 + dr));
+      break;
+    case 'b':
+      ray(DIAG);
+      break;
+    case 'r':
+      ray(STRAIGHT);
+      break;
+    case 'q':
+      ray([...STRAIGHT, ...DIAG]);
+      break;
+  }
+  return out;
+}
+
+/** Whether moving from→to would leave the mover's own king attacked. */
+export function exposesKing(pieces: Pieces, from: string, to: string): boolean {
+  const p = pieces.get(from);
+  if (!p) return false;
+  const after = applyMove(pieces, from, to).pieces;
+  const king = [...after].find(([, x]) => x.type === 'k' && x.color === p.color)?.[0];
+  return Boolean(king && attacked(after, king, p.color === 'w' ? 'b' : 'w'));
+}
+
+/** Where the mover's king is. */
+export const kingSquare = (pieces: Pieces, c: Color) => [...pieces].find(([, x]) => x.type === 'k' && x.color === c)?.[0] ?? null;

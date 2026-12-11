@@ -18,6 +18,8 @@ export type Sfx =
   | 'move'
   | 'capture'
   | 'check'
+  | 'buzz'
+  | 'ring'
   | 'news'
   | 'win'
   | 'lose'
@@ -209,6 +211,13 @@ export function play(name: Sfx) {
     case 'check':
       tone(hz('B5'), t, 0.06, { vol: 0.35 });
       tone(hz('B5'), t + 0.09, 0.06, { vol: 0.35 });
+      break;
+    case 'buzz': // "can't do that" buzzer: two detuned square waves
+      tone(98, t, 0.3, { wave: 'square', vol: 0.32 });
+      tone(104, t, 0.3, { wave: 'square', vol: 0.28, decay: true });
+      break;
+    case 'ring': // alarm-clock bell: a fast trill, twice
+      for (let i = 0; i < 16; i++) tone(hz(i % 2 ? 'C7' : 'A6'), t + i * 0.045 + (i >= 8 ? 0.12 : 0), 0.04, { vol: 0.26 });
       break;
     case 'news':
       tone(hz('C6'), t, 0.05, { vol: 0.25 });

@@ -16,7 +16,7 @@ import {
   type TourneySettings,
   type TourneyView,
 } from '../../../src/shared/chess';
-import { applyMove, capturedPieces, castleFor, castlingOf, FILES, parseFen, premoveTargets, type Piece, type Pieces } from './chess-logic';
+import { applyMove, capturedPieces, castleFor, castlingOf, exposesKing, FILES, kingSquare, parseFen, premoveTargets, pseudoTargets, type Piece, type Pieces } from './chess-logic';
 import { button, chips, chatToast, el, renderPlayers, settingRow, shell, type Ctx, type Shell, type View } from '../core';
 
 // Solid glyphs for both colours (styled white or black); U+FE0E keeps them from turning into emoji.
@@ -92,6 +92,11 @@ export function createChess(ctx: Ctx): View {
   let justEnded = false;
   let drag: { from: string; pointerId: number; x0: number; y0: number; ghost: HTMLElement | null; wasSelected: boolean; hover: string | null } | null = null;
   let gridEl: HTMLElement | null = null;
+  /** Squares flashing red after a move that would leave our king open. */
+  let denied: string[] = [];
+  let deniedTimer = 0;
+  /** The 10-seconds-left bell has rung for this stretch of low clock. */
+  let rang = false;
   // Lobby choices, kept across re-renders.
   let tc: TimeControl = DEFAULT_TC;
   let color: 'random' | Color = 'random';
@@ -416,7 +421,15 @@ export function createChess(ctx: Ctx): View {
     to = castleFor(pieces, from, to) ?? to;
     if (myTurnNow()) {
       const moves = legalFrom(from).filter((m) => m.slice(2, 4) === to);
-      if (!moves.length) return false;
+      if (!moves.length) {
+        // The piece could go there, but it would leave our king to be taken.
+        if (pseudoTargets(pieces, from).includes(to) && exposesKing(pieces, from, to)) {
+          deny(from);
+          renderBoard();
+          return true;
+        }
+        return false;
+      }
       if (moves.length > 1 || moves[0]!.length === 5) {
         promo = { from, to, dragged };
         selected = null;
@@ -466,8 +479,24 @@ export function createChess(ctx: Ctx): View {
     } else {
       selected = null;
       premove = null;
+      // Our piece with nowhere to go because it's shielding the king (or the king is in check).
+      const pieces = shownPieces();
+      if (myTurnNow() && pieces.get(sq)?.color === myColor() && pseudoTargets(pieces, sq).some((t) => exposesKing(pieces, sq, t))) deny(sq);
     }
     renderBoard();
+  }
+
+  /** Buzz, and flash the piece and its king red for a moment: that move would hang the king. */
+  function deny(from: string) {
+    const king = kingSquare(shownPieces(), myColor()!);
+    denied = king && king !== from ? [from, king] : [from];
+    play('buzz');
+    navigator.vibrate?.(150);
+    clearTimeout(deniedTimer);
+    deniedTimer = window.setTimeout(() => {
+      denied = [];
+      gridEl?.querySelectorAll('.sq.denied').forEach((c) => c.classList.remove('denied'));
+    }, 700);
   }
 
   function onDragMove(e: PointerEvent) {
@@ -611,6 +640,7 @@ export function createChess(ctx: Ctx): View {
         if (targets.has(sq)) cls.push(p ? 'cap' : 'dot');
         if (preMode && targets.has(sq)) cls.push('premode');
         if (kingInCheck === sq) cls.push('check');
+        if (denied.includes(sq)) cls.push('denied');
         if (p && mine && p.color === mine.color && canPick(sq)) cls.push('movable');
         if (drag?.ghost && drag.from === sq) cls.push('lifted');
         const cell = el('div', { className: cls.join(' ') });
@@ -769,6 +799,16 @@ export function createChess(ctx: Ctx): View {
         const ms = live ? s.clock - (now - boardAt) : s.clock;
         c.textContent = fmtClock(ms);
         c.classList.toggle('low', ms < 20_000 && b.running);
+        // Ring once when our own clock drops under 10 seconds.
+        if (live && side === myColor()) {
+          if (ms <= 10_000 && ms > 0 && !rang) {
+            rang = true;
+            play('ring');
+            navigator.vibrate?.([80, 60, 80]);
+            c.classList.add('ringing');
+            setTimeout(() => c.classList.remove('ringing'), 1200);
+          } else if (ms > 11_000) rang = false;
+        }
       }
     }
     for (const c of ui.stage.querySelectorAll<HTMLElement>('.countdown')) {
@@ -791,6 +831,7 @@ export function createChess(ctx: Ctx): View {
     unmount() {
       clearInterval(ticker);
       clearTimeout(optimisticTimer);
+      clearTimeout(deniedTimer);
       endDrag();
     },
     onMessage(m) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Chess } from 'chess.js';
-import { applyMove, capturedPieces, castleFor, castlingOf, parseFen, premoveTargets, type Pieces } from '../activity/src/games/chess-logic.js';
+import { applyMove, capturedPieces, castleFor, castlingOf, exposesKing, parseFen, premoveTargets, pseudoTargets, type Pieces } from '../activity/src/games/chess-logic.js';
 
 const placement = (p: Pieces) => [...p].map(([sq, x]) => `${sq}${x.color}${x.type}`).sort().join(',');
 
@@ -25,6 +25,14 @@ test('applyMove matches chess.js through random games (castling, en passant, pro
       const castling = castlingOf(chess.fen());
       // Every legal move is among the premove targets, so a premove never hides a real move.
       assert.ok(premoveTargets(before, m.from, castling).includes(m.to), `${chess.fen()} ${m.from}${m.to}`);
+      // Legal moves = how pieces move minus those that leave the king attacked (castling and en passant aside).
+      const legal = new Set(moves.filter((x) => !x.isKingsideCastle() && !x.isQueensideCastle() && !x.isEnPassant()).map((x) => x.from + x.to));
+      const ours = new Set<string>();
+      for (const [sq, pc] of before) {
+        if (pc.color !== chess.turn()) continue;
+        for (const to of pseudoTargets(before, sq)) if (!exposesKing(before, sq, to)) ours.add(sq + to);
+      }
+      assert.deepEqual([...ours].sort(), [...legal].sort(), chess.fen());
       const res = applyMove(before, m.from, m.to, m.promotion ?? 'q');
       chess.move(m);
       assert.equal(placement(res.pieces), placement(parseFen(chess.fen())), `after ${m.san}`);
