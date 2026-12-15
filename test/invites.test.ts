@@ -75,3 +75,23 @@ test('without /play it uses the system channel, and never the voice chat', async
   assert.equal(none.sent.length, 0);
   assert.deepEqual(none.fetched, []);
 });
+
+test('a channel the bot may not post in is tried once, not on every player change', async () => {
+  let tries = 0;
+  const channel = {
+    isSendable: () => true,
+    send: async () => {
+      tries++;
+      throw Object.assign(new Error('Missing Access'), { code: 50001 });
+    },
+  };
+  const guilds = { cache: new Map([['guild', { systemChannelId: 'system' }]]) };
+  const discord = { guilds, channels: { fetch: async () => channel } } as unknown as Client;
+  const hub = new Hub('k', 'guild', 'voice', fakeRoom);
+  new ActivityInvites(discord).track(hub);
+  hub.join({ id: 'a', name: 'A' }, { send() {} });
+  await settle();
+  hub.join({ id: 'b', name: 'B' }, { send() {} });
+  await settle();
+  assert.equal(tries, 1);
+});

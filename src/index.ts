@@ -121,8 +121,12 @@ function missingChannelPermissions(interaction: ChatInputCommandInteraction): st
   if (!CHAT_GAMES.has(interaction.commandName) || interaction.options.getSubcommand(false) === 'stop') return [];
   const perms = interaction.appPermissions;
   const inThread = interaction.channel?.isThread() ?? false;
+  // The chat of a voice (or stage) channel is hidden from anyone without Connect, the bot included:
+  // without it every post fails with "Missing Access" and the game stops after the lobby.
+  const inVoice = interaction.channel?.isVoiceBased() ?? false;
   const needed: [bigint, string][] = [
     [PermissionFlagsBits.ViewChannel, 'View Channel'],
+    ...(inVoice ? [[PermissionFlagsBits.Connect, 'Connect'] as [bigint, string]] : []),
     inThread ? [PermissionFlagsBits.SendMessagesInThreads, 'Send Messages in Threads'] : [PermissionFlagsBits.SendMessages, 'Send Messages'],
     [PermissionFlagsBits.AttachFiles, 'Attach Files'],
   ];
@@ -213,7 +217,12 @@ client.on(Events.InteractionCreate, async (interaction) => {
   } catch (err) {
     auditCommand(interaction, 'error', started, err);
     log.error(`/${interaction.commandName} failed`, err);
-    const reply = { content: 'Something went wrong. Please try again.', flags: MessageFlags.Ephemeral } as const;
+    const code = (err as { code?: number }).code;
+    const content =
+      code === 50001 || code === 50013
+        ? "I don't have access to post here. Ask a server manager to give me **View Channel**, **Send Messages**, **Attach Files** and **Read Message History** in this channel (plus **Connect** in a voice channel's chat)."
+        : 'Something went wrong. Please try again.';
+    const reply = { content, flags: MessageFlags.Ephemeral } as const;
     if (interaction.replied || interaction.deferred) await interaction.followUp(reply).catch(() => {});
     else await interaction.reply(reply).catch(() => {});
   }

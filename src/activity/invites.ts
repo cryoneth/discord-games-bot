@@ -29,6 +29,8 @@ interface ChannelInvite {
   timer: NodeJS.Timeout | null;
   busy: boolean;
   again: boolean;
+  /** The bot may not post in the target channel: don't try again for this invite. */
+  blocked?: boolean;
 }
 
 /**
@@ -127,13 +129,28 @@ export class ActivityInvites {
         });
       }
       if (!inv.message) {
+        if (inv.blocked) {
+          inv.shown = shown;
+          return;
+        }
         inv.target ??= this.pickTarget(inv.guildId, channelId, live.players);
         const channel = inv.target ? await this.discord.channels.fetch(inv.target).catch(() => null) : null;
         if (!channel || !channel.isSendable()) {
           inv.shown = shown; // no access here; don't keep retrying
           return;
         }
-        inv.message = await channel.send(payload);
+        inv.message = await channel.send(payload).catch((err) => {
+          // Missing Access / Missing Permissions: the server hides this channel from the bot.
+          // Give up quietly instead of retrying (and logging) on every player change.
+          const code = (err as { code?: number }).code;
+          if (code !== 50001 && code !== 50013) throw err;
+          inv.blocked = true;
+          return null;
+        });
+        if (!inv.message) {
+          inv.shown = shown;
+          return;
+        }
       }
       inv.shown = shown;
     } catch (err) {

@@ -13,7 +13,8 @@ const MAX_PLAYERS = 250;
 const MAX_ROUNDS = 15;
 const RESULT_PAUSE_MS = 5000;
 const STYLES = [ButtonStyle.Primary, ButtonStyle.Danger, ButtonStyle.Success];
-const MARKS = ['🅰️', '🅱️', '©️'];
+// Discord rejects some symbols (like ©️) as button emoji, so these are plain squares in each button's colour.
+const MARKS = ['🟦', '🟥', '🟩'];
 
 export const minorityCommand = new SlashCommandBuilder()
   .setName('minority')
