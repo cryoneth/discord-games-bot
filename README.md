@@ -9,7 +9,7 @@ Privacy-focused party games that run entirely inside Discord, built to be safe f
 | 🎯 **Last One Standing** | `/laststanding start`: up to 250 players. Each round everyone secretly calls a coin flip, card colour, die, number or trap door. Wrong calls and no-shows are out until one player is left | Chat |
 | 🐑 **Minority Wins** | `/minority start`: up to 250 players vote on a question with no right answer, and only the least popular answer survives. Ties keep everyone in, and the final two share the win | Chat |
 | 🔤 **Word guess** | `/wordguess start`: the channel shares a set of guesses to find a secret five-letter word, entered through a pop-up and checked against a dictionary | Chat |
-| 🕵️ **Who am I?** | `/whoami start`: the bot thinks of a famous person or fictional character and drops a hint every few seconds (what they do, when, where, facts, an emoji clue, then the shape of their name). Guess through a pop-up; fewer hints means more points, and typos are forgiven. Six categories | Chat |
+| 🕵️ **Who am I?** | `/whoami start`: the bot thinks of a famous person or fictional character and drops a hint every few seconds (what they do, when, where, facts, an emoji clue, then the shape of their name). Guess through a pop-up; fewer hints means more points, and typos are forgiven. Seven categories, including Crypto Twitter (founders, OGs and KOLs) | Chat |
 | ❌ **Tic-tac-toe** | `/tictactoe @user`: challenge someone and play on a button grid | Chat |
 | 🔴 **Four in a row** | `/fourinarow @user`: drop discs into a 7×6 board until someone connects four | Chat |
 | ✂️ **Rock paper scissors** | `/rps @user` for best of 3 with hidden picks, or `/rps` for one round against the bot | Chat |
