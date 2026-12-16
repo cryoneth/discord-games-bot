@@ -119,3 +119,47 @@ test('content is well-formed', () => {
   assert.match(voteSummary(['A', 'B'], [3, 1]), /75%/);
   assert.match(voteSummary(['A', 'B'], [0, 0]), /0%/);
 });
+
+test('who am I: names match with accents, typos and nicknames, but not lookalikes', async () => {
+  const { checkGuess, maskName, buildHints, roundPoints } = await import('../src/games/whoami.js');
+  const { PEOPLE } = await import('../src/games/data/whoami.js');
+  const who = (name: string) => PEOPLE.find((p) => p.name === name)!;
+  assert.equal(checkGuess('pele', who('Pelé')), 'right');
+  assert.equal(checkGuess('Albert Einstien', who('Albert Einstein')), 'right');
+  assert.equal(checkGuess('einstein', who('Albert Einstein')), 'right');
+  assert.equal(checkGuess('spiderman', who('Spider-Man')), 'right');
+  assert.equal(checkGuess('Dr. Martin Luther King', who('Martin Luther King Jr.')), 'right');
+  assert.equal(checkGuess('Newton', who('Albert Einstein')), 'wrong');
+  assert.equal(checkGuess('einstien', who('Albert Einstein')), 'right', 'swapped letters are one typo');
+  assert.equal(checkGuess('einstan', who('Albert Einstein')), 'close');
+  assert.equal(checkGuess('Tom Hank', who('Tom Hanks')), 'right');
+  assert.equal(checkGuess('Tim', who('Tom Hanks')), 'wrong');
+  assert.equal(checkGuess('x', who('Pikachu')), 'wrong');
+  assert.equal(maskName('Pac-Man'), 'P _ _ - M _ _');
+  assert.equal(maskName('Albert Einstein'), 'A _ _ _ _ _   E _ _ _ _ _ _ _');
+  const hints = buildHints(who('Albert Einstein'));
+  assert.equal(hints.length, 8);
+  assert.equal(hints[0]!.label, 'Who');
+  assert.equal(hints.at(-1)!.label, 'Name');
+  assert.equal(roundPoints(1), 100);
+  assert.ok(roundPoints(hints.length) >= 20 && roundPoints(hints.length) < roundPoints(hints.length - 1) + 1);
+});
+
+test('who am I: every person is complete and no hint gives away an accepted answer early', async () => {
+  const { acceptedAnswers, normalizeName, pickPeople } = await import('../src/games/whoami.js');
+  const { PEOPLE, WHO_CATEGORY_LABELS } = await import('../src/games/data/whoami.js');
+  assert.equal(new Set(PEOPLE.map((p) => p.name)).size, PEOPLE.length, 'no duplicate people');
+  for (const cat of Object.keys(WHO_CATEGORY_LABELS)) assert.ok(PEOPLE.filter((p) => p.cat === cat).length >= 10, `${cat} needs at least 10 rounds`);
+  for (const p of PEOPLE) {
+    assert.ok(p.role && p.when && p.from && p.emoji && p.clues.every((c) => c.length > 5 && c.length < 120), p.name);
+    const answers = acceptedAnswers(p);
+    for (const text of [p.role, p.when, p.from, ...p.clues]) {
+      const words = ` ${normalizeName(text)} `;
+      for (const a of answers) assert.ok(!words.includes(` ${a} `), `${p.name}: "${text}" contains the answer "${a}"`);
+    }
+  }
+  // Play again prefers people not seen yet in this channel.
+  const first = pickPeople('chan-test', 'sports', 5).map((p) => p.name);
+  const second = pickPeople('chan-test', 'sports', 5).map((p) => p.name);
+  assert.equal(second.filter((n) => first.includes(n)).length, 0);
+});

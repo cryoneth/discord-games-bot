@@ -14,6 +14,7 @@ export type GameId =
   | 'fourinarow'
   | 'rps'
   | 'wordguess'
+  | 'whoami'
   | 'oddoneout'
   | 'forbidden'
   | 'quiz'

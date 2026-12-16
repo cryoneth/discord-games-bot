@@ -23,6 +23,7 @@ const GAME_CHOICES: { name: string; value: GameId }[] = [
   { name: 'Minority Wins', value: 'minority' },
   { name: 'Drawing', value: 'drawing' },
   { name: 'Word guess', value: 'wordguess' },
+  { name: 'Who am I?', value: 'whoami' },
   { name: 'Tic-tac-toe', value: 'tictactoe' },
   { name: 'Four in a row', value: 'fourinarow' },
   { name: 'Rock paper scissors', value: 'rps' },
@@ -147,7 +148,7 @@ export async function handleLeaderboard(interaction: ChatInputCommandInteraction
 export function helpText(): string {
   return [
     '**Chat games** (anyone can start these in a channel)',
-    '`/trivia start` · `/royale start` · `/laststanding start` · `/minority start` · `/wordguess start` · `/wouldyourather`',
+    '`/trivia start` · `/royale start` · `/laststanding start` · `/minority start` · `/wordguess start` · `/whoami start` · `/wouldyourather`',
     '**Duels** (challenge someone)',
     '`/tictactoe` · `/fourinarow` · `/fiveinarow` · `/dotsandboxes` · `/matchsticks` · `/mancala` · `/higherlower` · `/hangman` · `/numberduel` · `/reaction` · `/rps`',
     '**Voice channel games** (`/play`, or the 🚀 Activities button in a voice call)',

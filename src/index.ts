@@ -29,6 +29,7 @@ import { handleRoyale } from './games/royale.js';
 import { handleRps } from './games/rps.js';
 import { ChannelSessions } from './games/sessions.js';
 import { handleTrivia } from './games/trivia.js';
+import { handleWhoami } from './games/whoami.js';
 import { handleWordguess } from './games/wordguess.js';
 import { handleWouldYouRather } from './games/wyr.js';
 import { setModRoles } from './moderation.js';
@@ -64,6 +65,8 @@ async function route(interaction: ChatInputCommandInteraction): Promise<void> {
       return handleMinority(interaction, { store, sessions });
     case 'wordguess':
       return handleWordguess(interaction, { store, sessions });
+    case 'whoami':
+      return handleWhoami(interaction, { store, sessions });
     case 'tictactoe':
       return handleTicTacToe(interaction, { store });
     case 'fourinarow':
@@ -112,7 +115,7 @@ async function route(interaction: ChatInputCommandInteraction): Promise<void> {
 
 /** Chat games post and edit messages (with board images) in the channel, not only interaction replies. */
 const CHAT_GAMES = new Set([
-  'trivia', 'royale', 'laststanding', 'minority', 'wordguess', 'tictactoe', 'fourinarow', 'rps', 'dotsandboxes', 'matchsticks',
+  'trivia', 'royale', 'laststanding', 'minority', 'wordguess', 'whoami', 'tictactoe', 'fourinarow', 'rps', 'dotsandboxes', 'matchsticks',
   'fiveinarow', 'mancala', 'higherlower', 'hangman', 'numberduel', 'reaction', 'wouldyourather',
 ]);
 

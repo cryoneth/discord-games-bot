@@ -6,6 +6,7 @@ import { minorityCommand } from '../games/minority.js';
 import { royaleCommand } from '../games/royale.js';
 import { rpsCommand } from '../games/rps.js';
 import { triviaCommand } from '../games/trivia.js';
+import { whoamiCommand } from '../games/whoami.js';
 import { wordguessCommand } from '../games/wordguess.js';
 import { wyrCommand } from '../games/wyr.js';
 import { menuCommand } from './menu.js';
@@ -20,6 +21,7 @@ export const commands = [
   lastStandingCommand,
   minorityCommand,
   wordguessCommand,
+  whoamiCommand,
   tictactoeCommand,
   fourInARowCommand,
   rpsCommand,

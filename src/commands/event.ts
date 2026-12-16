@@ -21,8 +21,8 @@ const ephemeral = { flags: MessageFlags.Ephemeral } as const;
 const ts = (ms: number, style = 'F') => `<t:${Math.floor(ms / 1000)}:${style}>`;
 const COLOR = 0x57f287;
 
-/** Games nobody would plan an event around: a single anonymous vote. */
-const NOT_PLANNED = new Set(['wouldyourather']);
+/** Games nobody would plan an event around: a single anonymous vote, or a ten-second duel. */
+const NOT_PLANNED = new Set(['wouldyourather', 'reaction']);
 
 /**
  * Every game in `/menu` except one-question votes, plus "anything" for a general game night.
