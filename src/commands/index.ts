@@ -11,6 +11,7 @@ import { wordguessCommand } from '../games/wordguess.js';
 import { wyrCommand } from '../games/wyr.js';
 import { menuCommand } from './menu.js';
 import { modCommand } from './mod.js';
+import { musicCommand } from './music.js';
 import { tournamentCommand } from './tournament.js';
 import { eventCommand } from './event.js';
 import { drawCommand, helpCommand, leaderboardCommand, playCommand, privacyCommand, serverDataCommand } from './meta.js';
@@ -44,4 +45,5 @@ export const commands = [
   modCommand,
   tournamentCommand,
   eventCommand,
+  musicCommand,
 ];

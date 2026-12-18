@@ -155,6 +155,7 @@ export function helpText(): string {
     'Sketch Party · Odd One Out · Forbidden Words · Quiz Arena · Perp Arena · Mass Reaction · Land Grab (up to 100 players) · Chess',
     '**Chess tournaments** `/tournament list` · `/tournament join` (moderators: `create`, `edit`, `kick`, `remove`)',
     '**Planned events** `/event list` · `/event join`, or **Register** on the announcement. You get pinged when it starts (moderators: `/event create`)',
+    '**Music** (join a voice channel) `/music play` a song name or link · `skip` · `pause` · `resume` · `stop` · `queue` · `nowplaying` · `volume` · `loop` · `shuffle`',
     '',
     '**House rules**',
     '• Anyone can join a game.',

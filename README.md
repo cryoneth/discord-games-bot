@@ -37,6 +37,8 @@ Privacy-focused party games that run entirely inside Discord, built to be safe f
 
 **Planned events and sign-ups.** Moderators can plan any game ahead of time: `/event create game:"Sketch Party" start:"2026-12-01 20:00" utc_offset:+1 voice_channel:#games`, or `game:"Anything"` for a general game night. The bot posts an announcement with **Register**, **Leave** and **Who's in** buttons and keeps the sign-up count on it up to date. Everyone signed up is reminded 15 minutes before and pinged when it starts, with how to join. Nobody else is ever pinged. Chess tournament announcements get the same buttons, so registering there joins the tournament. Members can also use `/event list`, `/event join` and `/event who`. Moderators can `/event edit`, `start-now` or `cancel` (signed-up members are told). Events are saved, so they survive restarts.
 
+**Music (optional).** `/music play` a song name or a YouTube, SoundCloud, Bandcamp, Twitch or Vimeo link (plus Spotify and Apple Music links if turned on) in your voice channel. Then `/music skip`, `pause`, `resume`, `stop`, `queue`, `nowplaying`, `volume`, `loop` and `shuffle`, or the ⏯ ⏭ ⏹ 🔁 buttons on the now-playing card. One queue per server, and only people in the bot's voice channel can control it. It leaves after a few minutes with nothing playing or nobody listening. It needs a Lavalink audio server next to the bot, which is off by default; see [Music](#music-optional) to turn it on.
+
 Also: `/menu` (an interactive guide: pick any game from a dropdown to see how it works, how many can play and how to start it), `/help` (every game and the house rules on one page), `/leaderboard`, `/privacy`, and `/server-data` for server managers.
 
 > 🎈 **All games and leaderboards are just for fun.** The bot says this on `/help`, `/leaderboard`, `/privacy`, the Activity's game picker and every Activity results post.
@@ -60,6 +62,8 @@ These rules keep the boards fair:
 | Action | Who |
 |---|---|
 | Start and play any game, `/menu`, `/help`, `/leaderboard`, `/privacy` | Everyone |
+| `/music play`, `/music queue`, `/music nowplaying` | Everyone |
+| Skip, pause, stop, volume, loop and shuffle the music (commands or buttons) | Anyone in the bot's voice channel |
 | Stop a running chat game | The person who started it, or a moderator |
 | End an Activity game early, switch games | The Activity host (the first person who joined), or a moderator |
 | `/mod games` (see every running game), `/mod stop` (stop everything in a channel, including a voice channel Activity), `/mod stop-all` | Moderators |
@@ -174,6 +178,43 @@ If the server already runs a reverse proxy on ports 80/443, start only the bot w
 **Update:** `git pull && docker compose up -d --build`
 **Logs:** `docker compose logs -f bot`
 
+## Music (optional)
+
+`/music` plays audio through [Lavalink](https://lavalink.dev) v4, a separate Java audio server that runs as a second container (`lavalink` in `docker-compose.yml`). It uses the [youtube-plugin](https://github.com/lavalink-devs/youtube-source) for YouTube, and [LavaSrc](https://github.com/topi314/LavaSrc) to turn Spotify and Apple Music links into YouTube plays (both off unless set up). Lavalink's port 2333 is only reachable on the Docker network, never from the internet. Its config is [`deploy/lavalink/application.yml`](deploy/lavalink/application.yml).
+
+**It can't take the games down.** With music off, the bot doesn't connect to anything or ask for the voice intent, and `/music` replies that music isn't set up. When Lavalink is down, restarting or blocked by YouTube, `/music` says music is offline (or that a song couldn't be loaded) and keeps retrying in the background; the games carry on.
+
+**Turn it on.** Add to the server's `.env` (next to the Discord values):
+
+```bash
+# Starts the lavalink container together with the bot
+COMPOSE_PROFILES=music
+# Any long random string (e.g. from `openssl rand -hex 24`); the bot and Lavalink both read it
+LAVALINK_PASSWORD=
+# Optional: leave voice after this many minutes idle or alone (1-60, default 3)
+MUSIC_IDLE_MINUTES=3
+```
+
+Then `docker compose up -d --build` and re-register the commands once so `/music` appears: `docker compose run --rm bot node dist/register.js` (global commands can take a few minutes to show up everywhere). Check it with `docker compose logs -f lavalink bot`: Lavalink downloads its plugins on first start (about 30 s), then the bot logs `Music: Lavalink node main connected`. `LAVALINK_HOST`/`LAVALINK_PORT` are already set to the container in `docker-compose.yml`; when running locally with `npm run dev`, set `LAVALINK_HOST=localhost` and run Lavalink yourself.
+
+**Discord permissions.** In the voice channels where people listen, the bot needs **View Channel**, **Connect** and **Speak** (and **Send Messages** + **Embed Links** in the text channel for the now-playing card). If one is missing, `/music play` names it. Add **Connect** and **Speak** to the invite link's permissions if you're inviting the bot fresh. Music also uses the **Guild Voice States** intent; it isn't privileged, so nothing to switch on in the developer portal.
+
+**Memory.** Lavalink is Java: plan on about **300–600 MB** of RAM. Its heap is capped at 400 MB (`_JAVA_OPTIONS` in `docker-compose.yml`), with a 700 MB container limit. Check `free -m` on the server first if other bots share it.
+
+**YouTube on a VPS (Hetzner included).** YouTube often blocks data-center IPs: songs fail with "Sign in to confirm you're not a bot" or similar, and the bot says YouTube may be blocking the server. Things to try, in order:
+
+1. Update the youtube-plugin version in `deploy/lavalink/application.yml` to the [latest release](https://github.com/lavalink-devs/youtube-source/releases) and pull the newest Lavalink (`docker compose pull lavalink && docker compose up -d lavalink`). YouTube changes things often, so this is routine maintenance, not a one-off.
+2. **OAuth** with a **burner** Google account (never your main one: it can be banned). Set `YOUTUBE_OAUTH=true` in `.env`, restart Lavalink, open `docker compose logs -f lavalink` and follow the device-code link it prints. Once signed in it logs a refresh token: put it in `YOUTUBE_REFRESH_TOKEN=` and set `YOUTUBE_SKIP_OAUTH_INIT=true`, so restarts don't ask again.
+3. Or a **poToken**: generate `YOUTUBE_PO_TOKEN` and `YOUTUBE_VISITOR_DATA` with [youtube-trusted-session-generator](https://github.com/iv-org/youtube-trusted-session-generator). Not needed with OAuth.
+
+SoundCloud, Bandcamp, Twitch and Vimeo don't have this problem, so links from those keep working either way.
+
+**Spotify / Apple Music links (optional).** Set `LAVASRC_SPOTIFY=true` with `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET` from <https://developer.spotify.com/dashboard>, and/or `LAVASRC_APPLEMUSIC=true` (with `APPLE_MUSIC_TOKEN` if it can't fetch one itself). The bot reads the same flags, so links for a source that's off are refused with a hint to type the song name. Each song is then looked up and played from YouTube.
+
+**Keep voice up to date.** Discord is rolling out end-to-end encrypted voice (DAVE). Lavalink handles the voice connection, so keep the `lavalink:4` image pulled (`docker compose pull lavalink`) and `lavalink-client` updated in `package.json`.
+
+**Privacy.** The bot stores nothing for music: the queue lives in memory and keeps only the requester's user ID. Search text goes from Lavalink to YouTube (or the other source), from the server's IP, never from members' devices. Only links to the sites listed above are accepted, so nobody can make the server fetch an arbitrary URL.
+
 ## Backups
 
 All data (scores, daily boards, custom quizzes) is one SQLite file, `games.db`, in the `bot-data` Docker volume. Updating with `docker compose up -d --build` keeps it. **`docker compose down -v` deletes it.**
@@ -205,7 +246,8 @@ src/
   render/             board images and confetti GIFs (@napi-rs/canvas + gifenc)
   ui/card.ts          Components V2 message cards shared by every game
   games/              all chat games, duel/turn helpers, pure rules (logic.ts), session lock, content
-  commands/           /play, /draw, /menu, /help, /leaderboard, /privacy, /server-data, /mod, /tournament, /event
+  commands/           /play, /draw, /menu, /help, /leaderboard, /privacy, /server-data, /mod, /tournament, /event, /music
+  music/              /music: Lavalink client (service.ts) and pure queue/query/idle rules (logic.ts)
   activity/server.ts  HTTP + WebSocket server for the Activity (auth, rate limits)
   activity/hub.ts     one per Activity instance: players, host, game picker, message envelope
   activity/base.ts    shared room plumbing for Activity games (seats, host, chat, timers)

@@ -19,6 +19,7 @@ import { EventService } from './events/service.js';
 import { handleAutocomplete, handleHelp, handleLaunch, handleLeaderboard, handlePrivacy, handleServerData } from './commands/meta.js';
 import { handleMenu } from './commands/menu.js';
 import { handleMod } from './commands/mod.js';
+import { handleMusic, handleMusicButton, isMusicButton } from './commands/music.js';
 import { loadConfig } from './config.js';
 import { handleDots, handleFourInARow, handleGomoku, handleHigherLower, handleMancala, handleNim, handleTicTacToe } from './games/boardgames.js';
 import { handleReaction } from './games/reaction.js';
@@ -36,6 +37,7 @@ import { setModRoles } from './moderation.js';
 import { ScoreStore } from './store.js';
 import { audit, AuditLog, auditConfigFromEnv, auditLog, setAuditLog, type AuditFields } from './util/audit.js';
 import { log } from './util/log.js';
+import { MusicService } from './music/service.js';
 import { Cooldown } from './util/ratelimit.js';
 
 const config = loadConfig();
@@ -47,8 +49,9 @@ const sessions = new ChannelSessions();
 const commandCooldown = new Cooldown(2000);
 
 // Least privilege: only the Guilds intent. No message content, members or presence.
+// Voice states only when music is on: the bot has to see who is in its voice channel.
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds],
+  intents: config.music ? [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] : [GatewayIntentBits.Guilds],
   // Nothing the bot posts can ever ping anyone (e.g. @everyone injected via a name).
   allowedMentions: { parse: [], repliedUser: false },
 });
@@ -110,6 +113,8 @@ async function route(interaction: ChatInputCommandInteraction): Promise<void> {
       return handleTournament(interaction, { chess });
     case 'event':
       return handleEvent(interaction, { events, board, chess });
+    case 'music':
+      return handleMusic(interaction, music);
   }
 }
 
@@ -190,6 +195,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
     return handleAutocomplete(interaction, store);
   }
   if (interaction.isButton()) {
+    if (isMusicButton(interaction.customId)) return handleMusicButton(interaction, music);
     // Sign-up buttons on event and tournament announcements outlive restarts, so they're handled here.
     // Every other button is handled by its game's collector.
     await board.handleButton(interaction).catch(async (err) => {
@@ -253,6 +259,7 @@ client.on(Events.GuildDelete, (g) => {
 });
 
 client.once(Events.ClientReady, (c) => {
+  music?.start();
   log.info(`Logged in as ${c.user.tag} in ${c.guilds.cache.size} servers`);
   audit('bot.ready', { servers: c.guilds.cache.size, guilds: [...c.guilds.cache.values()].map((g) => ({ id: g.id, name: g.name, members: g.memberCount })) });
 });
@@ -305,6 +312,26 @@ const board = new SignupBoard(discordPoster(client), store.posts());
 board.register(chessSignupSource(chess));
 board.register(eventSignupSource(events));
 const web = startWebServer({ config, store, discord: client, chess });
+
+// Music is optional and isolated: if Lavalink is missing or down, /music says so and nothing else changes.
+let music: MusicService | null = null;
+if (config.music) {
+  try {
+    music = new MusicService(client, config.music);
+    const m = music;
+    client.on(Events.Raw, (packet) => m.raw(packet));
+    client.on(Events.VoiceStateUpdate, (oldState, newState) => {
+      try {
+        m.voiceStateChanged(oldState, newState);
+      } catch (err) {
+        log.warn('Music: voice state update failed', err);
+      }
+    });
+  } catch (err) {
+    log.error('Music: could not start, /music is off', err);
+    music = null;
+  }
+}
 await client.login(config.token);
 
 let shuttingDown = false;
@@ -314,6 +341,7 @@ async function shutdown(signal: string) {
   log.info(`${signal} received, shutting down`);
   audit('bot.shutdown', { signal });
   sessions.stopAll();
+  await music?.dispose().catch(() => {});
   chess.dispose();
   events.dispose();
   board.dispose();

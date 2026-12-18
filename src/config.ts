@@ -12,6 +12,18 @@ export interface Config {
   frameAncestors: string;
   /** Members with any of these roles (or Manage Server) can stop and take over any game. */
   modRoleIds: string[];
+  /** Lavalink connection for /music; null when LAVALINK_PASSWORD isn't set (music off). */
+  music: MusicConfig | null;
+}
+
+export interface MusicConfig {
+  host: string;
+  port: number;
+  password: string;
+  /** Leave the voice channel after this long with nothing playing or nobody listening. */
+  idleMs: number;
+  spotify: boolean;
+  appleMusic: boolean;
 }
 
 function required(name: string): string {
@@ -55,5 +67,16 @@ export function loadConfig(): Config {
         if (!/^\d{15,25}$/.test(id)) throw new Error(`MOD_ROLE_IDS: "${id}" is not a role ID`);
         return true;
       }),
+    music: process.env.LAVALINK_PASSWORD?.trim()
+      ? {
+          host: process.env.LAVALINK_HOST?.trim() || 'localhost',
+          port: int('LAVALINK_PORT', 2333, 1, 65535),
+          password: process.env.LAVALINK_PASSWORD.trim(),
+          idleMs: int('MUSIC_IDLE_MINUTES', 3, 1, 60) * 60_000,
+          // Same flags Lavalink's LavaSrc plugin reads, so links it can't load are refused up front.
+          spotify: process.env.LAVASRC_SPOTIFY === 'true',
+          appleMusic: process.env.LAVASRC_APPLEMUSIC === 'true',
+        }
+      : null,
   };
 }

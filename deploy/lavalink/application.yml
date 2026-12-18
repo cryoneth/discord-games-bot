@@ -1,0 +1,94 @@
+# Lavalink v4 for /music. Mounted read-only into the `lavalink` service in docker-compose.yml.
+# Values written as ${NAME:default} come from the environment (set them in .env), so secrets
+# never live in this file.
+server:
+  port: 2333
+  address: 0.0.0.0
+
+lavalink:
+  plugins:
+    # YouTube moved out of Lavalink into this plugin. YouTube changes often: when playback
+    # breaks, bump this to the latest release (github.com/lavalink-devs/youtube-source/releases)
+    # and restart: `docker compose up -d lavalink`.
+    - dependency: "dev.lavalink.youtube:youtube-plugin:1.18.2"
+      snapshot: false
+    # Spotify / Apple Music links: reads the track list, then plays each song from YouTube.
+    # Off unless enabled below.
+    - dependency: "com.github.topi314.lavasrc:lavasrc-plugin:4.8.3"
+      snapshot: false
+  pluginsDir: "./plugins"
+  server:
+    password: "${LAVALINK_SERVER_PASSWORD}"
+    sources:
+      youtube: false # the built-in source is deprecated and broken; the plugin above replaces it
+      bandcamp: true
+      soundcloud: true
+      twitch: true
+      vimeo: true
+      http: false # no arbitrary URLs: they would make the server fetch anything a user types
+      local: false
+      nico: false
+    bufferDurationMs: 400
+    frameBufferDurationMs: 5000
+    youtubePlaylistLoadLimit: 6 # pages of 100
+    playerUpdateInterval: 5
+    youtubeSearchEnabled: true
+    soundcloudSearchEnabled: true
+    gc-warnings: true
+
+plugins:
+  youtube:
+    enabled: true
+    allowSearch: true
+    allowDirectVideoIds: true
+    allowDirectPlaylistIds: true
+    # Tried in this order. ANDROID_VR and WEB do most of the work; TV only plays with OAuth.
+    clients:
+      - MUSIC
+      - ANDROID_VR
+      - WEB
+      - WEBEMBEDDED
+      - TV
+    # Server IPs (Hetzner included) are often blocked by YouTube ("Sign in to confirm you're not a bot").
+    # If that happens, either turn on OAuth with a burner Google account (README: Music), or set a poToken.
+    oauth:
+      enabled: ${YOUTUBE_OAUTH:false}
+      tv:
+        refreshToken: "${YOUTUBE_REFRESH_TOKEN:}"
+        skipInitialization: ${YOUTUBE_SKIP_OAUTH_INIT:false}
+    pot:
+      token: "${YOUTUBE_PO_TOKEN:}"
+      visitorData: "${YOUTUBE_VISITOR_DATA:}"
+  lavasrc:
+    providers:
+      - "ytsearch:\"%ISRC%\""
+      - "ytsearch:%QUERY%"
+    sources:
+      spotify: ${LAVASRC_SPOTIFY:false}
+      applemusic: ${LAVASRC_APPLEMUSIC:false}
+      deezer: false
+      yandexmusic: false
+      flowerytts: false
+      youtube: false
+    spotify:
+      clientId: "${SPOTIFY_CLIENT_ID:}"
+      clientSecret: "${SPOTIFY_CLIENT_SECRET:}"
+      countryCode: "${MUSIC_COUNTRY:US}"
+      playlistLoadLimit: 2
+      albumLoadLimit: 2
+    applemusic:
+      countryCode: "${MUSIC_COUNTRY:US}"
+      mediaAPIToken: "${APPLE_MUSIC_TOKEN:}"
+      playlistLoadLimit: 1
+      albumLoadLimit: 1
+
+metrics:
+  prometheus:
+    enabled: false
+
+# No logging.file: logs go to stdout only (`docker compose logs lavalink`), nothing is written to disk.
+logging:
+  level:
+    root: INFO
+    lavalink: INFO
+    dev.lavalink.youtube: INFO

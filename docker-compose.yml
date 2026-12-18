@@ -9,6 +9,9 @@ services:
       DATA_DIR: /data
       PORT: "3000"
       TRUST_PROXY: "true"
+      # /music talks to the lavalink service below over the Docker network (only used if LAVALINK_PASSWORD is set).
+      LAVALINK_HOST: lavalink
+      LAVALINK_PORT: "2333"
     volumes:
       - bot-data:/data
     # Only reachable from this machine; Caddy (or your existing proxy) handles the public side.
@@ -45,6 +48,42 @@ services:
     cap_add: [NET_BIND_SERVICE]
     security_opt:
       - no-new-privileges:true
+
+  # Audio server for /music. Off unless .env has COMPOSE_PROFILES=music (and LAVALINK_PASSWORD).
+  # No ports published: only the bot reaches it, on the Docker network. If it's down or
+  # YouTube blocks it, /music says so and the games keep running.
+  lavalink:
+    image: ghcr.io/lavalink-devs/lavalink:4
+    profiles: [music]
+    restart: unless-stopped
+    environment:
+      # Same value the bot reads from .env. (`:?` can't be used here: Compose checks it even with music off.)
+      LAVALINK_SERVER_PASSWORD: ${LAVALINK_PASSWORD:-}
+      # Heap cap: Lavalink then stays around 300-600 MB in total.
+      _JAVA_OPTIONS: -Xmx400m -XX:+UseSerialGC
+      # Optional YouTube / Spotify / Apple Music settings (see README: Music). Empty = off.
+      YOUTUBE_OAUTH: ${YOUTUBE_OAUTH:-false}
+      YOUTUBE_REFRESH_TOKEN: ${YOUTUBE_REFRESH_TOKEN:-}
+      YOUTUBE_SKIP_OAUTH_INIT: ${YOUTUBE_SKIP_OAUTH_INIT:-false}
+      YOUTUBE_PO_TOKEN: ${YOUTUBE_PO_TOKEN:-}
+      YOUTUBE_VISITOR_DATA: ${YOUTUBE_VISITOR_DATA:-}
+      LAVASRC_SPOTIFY: ${LAVASRC_SPOTIFY:-false}
+      SPOTIFY_CLIENT_ID: ${SPOTIFY_CLIENT_ID:-}
+      SPOTIFY_CLIENT_SECRET: ${SPOTIFY_CLIENT_SECRET:-}
+      LAVASRC_APPLEMUSIC: ${LAVASRC_APPLEMUSIC:-false}
+      APPLE_MUSIC_TOKEN: ${APPLE_MUSIC_TOKEN:-}
+      MUSIC_COUNTRY: ${MUSIC_COUNTRY:-US}
+    volumes:
+      - ./deploy/lavalink/application.yml:/opt/Lavalink/application.yml:ro
+    expose: ["2333"]
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 700m
+    pids_limit: 300
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
 
 volumes:
   bot-data:
