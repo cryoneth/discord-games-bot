@@ -9,6 +9,7 @@ import {
   EmbedBuilder,
   type Client,
   type Message,
+  type SendableChannels,
   type VoiceState,
 } from 'discord.js';
 import { LavalinkManager, type Player, type Track, type UnresolvedTrack } from 'lavalink-client';
@@ -172,7 +173,8 @@ export class MusicService {
       void this.closeCard(player.guildId, '✅ The queue is finished. Add more with `/music play`.');
     });
     this.manager.on('trackError', (player, track, payload) => {
-      log.warn(`Music: track failed in ${player.guildId}: ${payload.exception?.message ?? 'unknown error'}`);
+      // The exception carries a long multi-line trace per client; the first line is enough here.
+      log.warn(`Music: track failed in ${player.guildId}: ${(payload.exception?.message ?? 'unknown error').split('\n')[0]}`);
       void this.notify(player, `⚠️ Couldn't play **${escapeTitle(track?.info.title ?? 'that song')}**, skipping it.${hint(payload.exception?.message)}`);
     });
     this.manager.on('trackStuck', (player, track) => {
@@ -396,13 +398,24 @@ export class MusicService {
     const old = this.cards.get(player.guildId);
     this.cards.delete(player.guildId);
     if (old) await old.delete().catch(() => {});
-    const channel = player.textChannelId ? await this.client.channels.fetch(player.textChannelId).catch(() => null) : null;
-    if (!channel?.isSendable()) return;
-    const msg = await channel.send(this.card(player, track)).catch((err) => {
-      log.warn('Music: now-playing card not posted', err);
-      return null;
-    });
+    const msg = await this.send(player, this.card(player, track));
     if (msg) this.cards.set(player.guildId, msg);
+    else log.warn(`Music: now-playing card not posted in ${player.guildId} (no channel the bot can post in)`);
+  }
+
+  /**
+   * Posts where /music play was typed; if the bot can't post there, in the voice channel's own
+   * chat (which it can always see, having Connect). Returns the message, or null.
+   */
+  private async send(player: Player, payload: Parameters<SendableChannels['send']>[0]): Promise<Message | null> {
+    for (const id of new Set([player.textChannelId, player.voiceChannelId])) {
+      if (!id) continue;
+      const channel = await this.client.channels.fetch(id).catch(() => null);
+      if (!channel?.isSendable()) continue;
+      const msg = await channel.send(payload).catch(() => null);
+      if (msg) return msg;
+    }
+    return null;
   }
 
   /** Takes the buttons off the last card and says why it ended. */
@@ -414,8 +427,7 @@ export class MusicService {
   }
 
   private async notify(player: Player, text: string): Promise<void> {
-    const channel = player.textChannelId ? await this.client.channels.fetch(player.textChannelId).catch(() => null) : null;
-    if (channel?.isSendable()) await channel.send({ content: text }).catch(() => {});
+    await this.send(player, { content: text });
   }
 
   /** Leave every voice channel (on shutdown). */

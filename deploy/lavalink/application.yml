@@ -56,6 +56,11 @@ plugins:
       tv:
         refreshToken: "${YOUTUBE_REFRESH_TOKEN:}"
         skipInitialization: ${YOUTUBE_SKIP_OAUTH_INIT:false}
+    # Signature decoding by the yt-cipher service in docker-compose.yml (same password as Lavalink).
+    remoteCipher:
+      url: "http://yt-cipher:8001"
+      password: "${YT_CIPHER_PASSWORD:}"
+      userAgent: "discord-games-bot"
     pot:
       token: "${YOUTUBE_PO_TOKEN:}"
       visitorData: "${YOUTUBE_VISITOR_DATA:}"

@@ -73,6 +73,7 @@ services:
       LAVASRC_APPLEMUSIC: ${LAVASRC_APPLEMUSIC:-false}
       APPLE_MUSIC_TOKEN: ${APPLE_MUSIC_TOKEN:-}
       MUSIC_COUNTRY: ${MUSIC_COUNTRY:-US}
+      YT_CIPHER_PASSWORD: ${LAVALINK_PASSWORD:-}
     volumes:
       - ./deploy/lavalink/application.yml:/opt/Lavalink/application.yml:ro
     expose: ["2333"]
@@ -84,6 +85,27 @@ services:
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
+
+  # Decodes YouTube's player signatures for Lavalink. YouTube changes its player code often and
+  # the plugin's built-in decoder falls behind ("Must find sig function"); this service keeps up.
+  yt-cipher:
+    image: ghcr.io/kikkia/yt-cipher:master
+    profiles: [music]
+    restart: unless-stopped
+    environment:
+      API_TOKEN: ${LAVALINK_PASSWORD:-}
+      OVERRIDE_PLAYER_VARIANT: IAS
+      MAX_THREADS: "1"
+      PREPROCESSED_CACHE_SIZE: "20"
+    expose: ["8001"]
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 100
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
 
 volumes:
   bot-data:
