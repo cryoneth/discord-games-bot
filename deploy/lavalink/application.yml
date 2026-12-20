@@ -51,11 +51,11 @@ plugins:
       - TV
     # Server IPs (Hetzner included) are often blocked by YouTube ("Sign in to confirm you're not a bot").
     # If that happens, either turn on OAuth with a burner Google account (README: Music), or set a poToken.
+    # youtube-plugin 1.18.x reads these directly under oauth (newer versions nest them under tv:).
     oauth:
       enabled: ${YOUTUBE_OAUTH:false}
-      tv:
-        refreshToken: "${YOUTUBE_REFRESH_TOKEN:}"
-        skipInitialization: ${YOUTUBE_SKIP_OAUTH_INIT:false}
+      refreshToken: "${YOUTUBE_REFRESH_TOKEN:}"
+      skipInitialization: ${YOUTUBE_SKIP_OAUTH_INIT:false}
     # Signature decoding by the yt-cipher service in docker-compose.yml (same password as Lavalink).
     remoteCipher:
       url: "http://yt-cipher:8001"
