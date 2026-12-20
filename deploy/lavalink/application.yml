@@ -10,8 +10,11 @@ lavalink:
     # YouTube moved out of Lavalink into this plugin. YouTube changes often: when playback
     # breaks, bump this to the latest release (github.com/lavalink-devs/youtube-source/releases)
     # and restart: `docker compose up -d lavalink`.
-    - dependency: "dev.lavalink.youtube:youtube-plugin:1.18.2"
-      snapshot: false
+    # A snapshot (commit 7e11ffa, 2026-12-05): 1.18.2 lacks the fix for YouTube rejecting the TV
+    # client ("The page needs to be reloaded"), which signed-in playback depends on. Move back to
+    # a numbered release once one newer than 1.18.2 is out.
+    - dependency: "dev.lavalink.youtube:youtube-plugin:7e11ffa8e378047f92cf6f61306be769d3bddb80"
+      snapshot: true
     # Spotify / Apple Music links: reads the track list, then plays each song from YouTube.
     # Off unless enabled below.
     - dependency: "com.github.topi314.lavasrc:lavasrc-plugin:4.8.3"
@@ -51,11 +54,12 @@ plugins:
       - TV
     # Server IPs (Hetzner included) are often blocked by YouTube ("Sign in to confirm you're not a bot").
     # If that happens, either turn on OAuth with a burner Google account (README: Music), or set a poToken.
-    # youtube-plugin 1.18.x reads these directly under oauth (newer versions nest them under tv:).
+    # The snapshot above reads the token under tv: (1.18.x read it directly under oauth).
     oauth:
       enabled: ${YOUTUBE_OAUTH:false}
-      refreshToken: "${YOUTUBE_REFRESH_TOKEN:}"
-      skipInitialization: ${YOUTUBE_SKIP_OAUTH_INIT:false}
+      tv:
+        refreshToken: "${YOUTUBE_REFRESH_TOKEN:}"
+        skipInitialization: ${YOUTUBE_SKIP_OAUTH_INIT:false}
     # Signature decoding by the yt-cipher service in docker-compose.yml (same password as Lavalink).
     remoteCipher:
       url: "http://yt-cipher:8001"
