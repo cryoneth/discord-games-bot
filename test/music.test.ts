@@ -12,6 +12,7 @@ import {
   escapeTitle,
   formatDuration,
   idleReason,
+  looksRelevant,
   loopLabel,
   nextLoop,
   parseQuery,
@@ -35,13 +36,23 @@ test('music: durations and progress bar', () => {
 });
 
 test('music: song names become YouTube searches, allowed links pass through', () => {
-  assert.deepEqual(parseQuery('  never   gonna give  ', off), { ok: true, query: 'never gonna give', source: 'ytsearch', kind: 'search' });
+  // YouTube Music first (audio-only song uploads), plain YouTube if it finds nothing.
+  assert.deepEqual(parseQuery('  never   gonna give  ', off), { ok: true, query: 'never gonna give', sources: ['ytmsearch', 'ytsearch'], kind: 'search' });
   const yt = parseQuery('https://www.youtube.com/watch?v=dQw4w9WgXcQ', off);
-  assert.ok(yt.ok && yt.kind === 'url' && !('source' in yt && yt.source));
+  assert.ok(yt.ok && yt.kind === 'url' && yt.sources.length === 0, 'links load as they are');
   assert.ok(parseQuery('https://youtu.be/dQw4w9WgXcQ', off).ok);
   assert.ok(parseQuery('https://music.youtube.com/watch?v=x', off).ok);
   assert.ok(parseQuery('https://soundcloud.com/a/b', off).ok);
   assert.ok(parseQuery('https://artist.bandcamp.com/track/x', off).ok);
+});
+
+test('music: YouTube Music results must match what was typed, or YouTube is used', () => {
+  assert.ok(looksRelevant('don toliver vogue', 'VOGUE (feat. Tame Impala & FKA Twigs)', 'Don Toliver'));
+  assert.ok(looksRelevant('drake gods plan', "God's Plan", 'Drake'), 'apostrophes ignored');
+  assert.ok(looksRelevant('ok computer radiohead', 'Paranoid Android', 'Radiohead'), 'half the words is enough');
+  assert.ok(looksRelevant('beyonce halo', 'Halo', 'Beyoncé'), 'accents ignored');
+  assert.ok(looksRelevant('ok', 'Anything', 'Anyone'), 'nothing to compare: accept');
+  assert.ok(!looksRelevant('mrbeast last to leave', 'Bazooka', 'Miami XO'), 'unrelated song: fall back');
 });
 
 test('music: refuses empty, too long, unknown hosts and links whose source is off', () => {

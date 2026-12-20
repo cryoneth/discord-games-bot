@@ -28,8 +28,37 @@ export function progressBar(position: number, duration: number, width = 14): str
 }
 
 export type ParsedQuery =
-  | { ok: true; query: string; source?: 'ytsearch'; kind: 'search' | 'url' }
+  | { ok: true; query: string; sources: SearchSource[]; kind: 'search' | 'url' }
   | { ok: false; error: string };
+
+/**
+ * Song names are searched on YouTube Music first: its results are the audio-only song uploads,
+ * not music videos (no intros, skits or dialogue). Plain YouTube is the fallback for anything
+ * YouTube Music doesn't have (podcasts, memes, live streams).
+ */
+export type SearchSource = 'ytmsearch' | 'ytsearch';
+export const SEARCH_ORDER: SearchSource[] = ['ytmsearch', 'ytsearch'];
+
+const words = (s: string): string[] =>
+  s
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/['’]/g, '')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length >= 3);
+
+/**
+ * Whether a search result plausibly is what was asked for: at least half of the query's words
+ * (3+ letters) appear in its title or artist. YouTube Music never comes back empty, so without
+ * this "mrbeast last to leave" would play some unrelated song instead of falling back to YouTube.
+ */
+export function looksRelevant(query: string, title: string, author: string): boolean {
+  const want = [...new Set(words(query))];
+  if (!want.length) return true;
+  const have = new Set(words(`${title} ${author}`));
+  return want.filter((w) => have.has(w)).length * 2 >= want.length;
+}
 
 export interface SourceFlags {
   spotify: boolean;
@@ -62,17 +91,17 @@ export function parseQuery(input: string, flags: SourceFlags): ParsedQuery {
       return { ok: false, error: "That link doesn't look right." };
     }
     if (SPOTIFY.test(text)) {
-      return flags.spotify ? { ok: true, query: url.href, kind: 'url' } : { ok: false, error: "Spotify links aren't turned on for this bot. Type the song name instead." };
+      return flags.spotify ? { ok: true, query: url.href, sources: [], kind: 'url' } : { ok: false, error: "Spotify links aren't turned on for this bot. Type the song name instead." };
     }
     if (APPLE.test(text)) {
-      return flags.appleMusic ? { ok: true, query: url.href, kind: 'url' } : { ok: false, error: "Apple Music links aren't turned on for this bot. Type the song name instead." };
+      return flags.appleMusic ? { ok: true, query: url.href, sources: [], kind: 'url' } : { ok: false, error: "Apple Music links aren't turned on for this bot. Type the song name instead." };
     }
     if (!ALLOWED_HOSTS.some((re) => re.test(url.hostname))) {
       return { ok: false, error: 'I can play links from YouTube, SoundCloud, Bandcamp, Twitch and Vimeo, or type a song name.' };
     }
-    return { ok: true, query: url.href, kind: 'url' };
+    return { ok: true, query: url.href, sources: [], kind: 'url' };
   }
-  return { ok: true, query: text, source: 'ytsearch', kind: 'search' };
+  return { ok: true, query: text, sources: SEARCH_ORDER, kind: 'search' };
 }
 
 /** off → track → queue → off (the 🔁 button and /music loop without a mode). */

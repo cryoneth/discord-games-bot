@@ -24,6 +24,7 @@ import {
   escapeTitle,
   formatDuration,
   idleReason,
+  looksRelevant,
   loopLabel,
   nextLoop,
   parseQuery,
@@ -244,7 +245,20 @@ export class MusicService {
     const fresh = !player.queue.current && player.queue.tracks.length === 0;
     try {
       if (!player.connected) await player.connect();
-      const res = await player.search(parsed.source ? { query: parsed.query, source: parsed.source } : { query: parsed.query }, { id: c.userId });
+      // Links load as they are; song names try each search in order until one finds something.
+      let res = await player.search(parsed.sources.length ? { query: parsed.query, source: parsed.sources[0] } : { query: parsed.query }, { id: c.userId });
+      for (const [n, source] of parsed.sources.entries()) {
+        if (n > 0) res = await player.search({ query: parsed.query, source }, { id: c.userId });
+        const found = res.loadType !== 'error' && res.loadType !== 'empty' && res.tracks.length > 0;
+        const isLast = n === parsed.sources.length - 1;
+        if (!found || isLast) continue;
+        // Earlier sources must match what was typed; the last one is taken as it is.
+        const match = res.tracks.slice(0, 5).find((t) => looksRelevant(parsed.query, t.info.title, t.info.author ?? ''));
+        if (match) {
+          res = { ...res, tracks: [match] } as typeof res;
+          break;
+        }
+      }
       if (res.loadType === 'error' || res.loadType === 'empty' || !res.tracks.length) {
         if (fresh) await player.destroy('nothing found').catch(() => {});
         const why = res.exception?.message;
