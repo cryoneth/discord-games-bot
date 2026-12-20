@@ -20,13 +20,6 @@ export function formatDuration(ms: number, isStream = false): string {
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
 
-/** ▬▬▬🔘▬▬▬ style bar for the now-playing card. */
-export function progressBar(position: number, duration: number, width = 14): string {
-  if (!(duration > 0)) return '▬'.repeat(width);
-  const at = Math.min(width - 1, Math.max(0, Math.floor((position / duration) * width)));
-  return '▬'.repeat(at) + '🔘' + '▬'.repeat(width - 1 - at);
-}
-
 export type ParsedQuery =
   | { ok: true; query: string; sources: SearchSource[]; kind: 'search' | 'url' }
   | { ok: false; error: string };

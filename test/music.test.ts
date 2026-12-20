@@ -16,7 +16,6 @@ import {
   loopLabel,
   nextLoop,
   parseQuery,
-  progressBar,
   queuePage,
   type QueueTrack,
 } from '../src/music/logic.js';
@@ -24,15 +23,12 @@ import { MusicService, OFFLINE } from '../src/music/service.js';
 
 const off = { spotify: false, appleMusic: false };
 
-test('music: durations and progress bar', () => {
+test('music: durations', () => {
   assert.equal(formatDuration(0), '0:00');
   assert.equal(formatDuration(185_000), '3:05');
   assert.equal(formatDuration(3_723_000), '1:02:03');
   assert.equal(formatDuration(5000, true), 'LIVE');
   assert.equal(formatDuration(Number.NaN), '0:00');
-  assert.equal(progressBar(0, 100, 10), '🔘' + '▬'.repeat(9));
-  assert.equal(progressBar(100, 100, 10), '▬'.repeat(9) + '🔘', 'end stays on the bar');
-  assert.equal(progressBar(50, 0, 5), '▬▬▬▬▬', 'no length, no knob');
 });
 
 test('music: song names become YouTube searches, allowed links pass through', () => {

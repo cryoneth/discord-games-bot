@@ -28,7 +28,6 @@ import {
   loopLabel,
   nextLoop,
   parseQuery,
-  progressBar,
   queuePage,
   type LoopMode,
   type QueueTrack,
@@ -378,15 +377,13 @@ export class MusicService {
 
   private card(player: Player, track: Track): { embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[] } {
     const t = toQueueTrack(track);
-    const pos = player.position;
     const embed = new EmbedBuilder()
       .setColor(0x1db954)
       .setAuthor({ name: player.paused ? '⏸ Paused' : '🎵 Now playing' })
       .setTitle((t.title.length > 100 ? t.title.slice(0, 99) + '…' : t.title) || 'Unknown')
       .setDescription(
         [
-          t.author ? escapeTitle(t.author, 60) : null,
-          t.isStream ? '🔴 LIVE' : `${progressBar(pos, t.duration)} \`${formatDuration(pos)} / ${formatDuration(t.duration)}\``,
+          [t.author ? escapeTitle(t.author, 60) : null, t.isStream ? '🔴 LIVE' : formatDuration(t.duration)].filter(Boolean).join(' · '),
           [t.requesterId ? `Requested by <@${t.requesterId}>` : null, `🔊 ${player.volume}%`, loopLabel(player.repeatMode), `${player.queue.tracks.length} up next`]
             .filter(Boolean)
             .join(' · '),
