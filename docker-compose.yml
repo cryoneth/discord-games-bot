@@ -89,7 +89,8 @@ services:
   # Decodes YouTube's player signatures for Lavalink. YouTube changes its player code often and
   # the plugin's built-in decoder falls behind ("Must find sig function"); this service keeps up.
   yt-cipher:
-    image: ghcr.io/kikkia/yt-cipher:master
+    # The Node.js build: the default (Deno) build crashes on this server while decoding.
+    image: ghcr.io/kikkia/yt-cipher:node
     profiles: [music]
     restart: unless-stopped
     environment:
@@ -101,7 +102,7 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
-    mem_limit: 256m
+    mem_limit: 384m
     pids_limit: 100
     logging:
       driver: json-file

@@ -201,7 +201,7 @@ Then `docker compose up -d --build` and re-register the commands once so `/music
 
 **Memory.** Lavalink is Java: plan on about **300–600 MB** of RAM. Its heap is capped at 400 MB (`_JAVA_OPTIONS` in `docker-compose.yml`), with a 700 MB container limit. Check `free -m` on the server first if other bots share it.
 
-**Signature decoding.** A third small container, `yt-cipher` (also in the `music` profile, about 100 MB), decodes YouTube's player signatures for Lavalink, because the plugin's built-in decoder often falls behind YouTube's changes (logs say "Must find sig function"). It uses `LAVALINK_PASSWORD` as its password, so it needs no setup. Update it with `docker compose pull yt-cipher && docker compose up -d yt-cipher`.
+**Signature decoding.** A third small container, `yt-cipher` (also in the `music` profile, its Node.js build, about 100 MB), decodes YouTube's player signatures for Lavalink, because the plugin's built-in decoder often falls behind YouTube's changes (logs say "Must find sig function"). It uses `LAVALINK_PASSWORD` as its password, so it needs no setup. Update it with `docker compose pull yt-cipher && docker compose up -d yt-cipher`.
 
 **YouTube on a VPS (Hetzner included).** YouTube often blocks data-center IPs: songs fail with "Sign in to confirm you're not a bot" or similar, and the bot says YouTube may be blocking the server. Things to try, in order:
 
