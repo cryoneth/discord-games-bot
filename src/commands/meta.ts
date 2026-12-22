@@ -16,7 +16,8 @@ import { periodRange, type GameId, type Period, type ScoreStore } from '../store
 import { card } from '../ui/card.js';
 import { log } from '../util/log.js';
 
-const GAME_CHOICES: { name: string; value: GameId }[] = [
+/** Every scored game. More than Discord's 25 fixed choices, so it's suggested while typing. Exported for tests. */
+export const LEADERBOARD_GAMES: { name: string; value: GameId }[] = [
   { name: 'Trivia', value: 'trivia' },
   { name: 'Battle royale', value: 'royale' },
   { name: 'Last One Standing', value: 'laststanding' },
@@ -24,6 +25,13 @@ const GAME_CHOICES: { name: string; value: GameId }[] = [
   { name: 'Drawing', value: 'drawing' },
   { name: 'Word guess', value: 'wordguess' },
   { name: 'Who am I?', value: 'whoami' },
+  { name: 'Guess the Logo', value: 'logo' },
+  { name: 'Emoji Quiz', value: 'emojiquiz' },
+  { name: 'Word Scramble', value: 'scramble' },
+  { name: 'More or Less', value: 'followers' },
+  { name: 'Fact or Fake', value: 'factorfake' },
+  { name: 'Closest Wins', value: 'closest' },
+  { name: 'Hot Potato', value: 'hotpotato' },
   { name: 'Tic-tac-toe', value: 'tictactoe' },
   { name: 'Four in a row', value: 'fourinarow' },
   { name: 'Rock paper scissors', value: 'rps' },
@@ -46,6 +54,18 @@ const GAME_CHOICES: { name: string; value: GameId }[] = [
 
 const PERIOD_LABELS: Record<Period, string> = { day: 'Today', week: 'This week', month: 'This month', all: 'All time' };
 
+/** A game by its ID or name: what someone picked from the suggestions, or typed out in full. */
+export function findGame<T extends string>(typed: string, games: readonly { name: string; value: T }[]): { name: string; value: T } | null {
+  const t = typed.trim().toLowerCase();
+  return games.find((g) => g.value === t || g.name.toLowerCase() === t) ?? null;
+}
+
+/** Suggestions for a half-typed game name (Discord shows at most 25). */
+export function suggestGames(typed: string, games: readonly { name: string; value: string }[]): { name: string; value: string }[] {
+  const t = typed.trim().toLowerCase();
+  return games.filter((g) => g.name.toLowerCase().includes(t) || g.value.includes(t)).slice(0, 25).map(({ name, value }) => ({ name, value }));
+}
+
 export const playCommand = new SlashCommandBuilder()
   .setName('play')
   .setDescription('Open the party games Activity: drawing, Odd One Out, Forbidden Words, quizzes, trading sim, chess')
@@ -67,7 +87,7 @@ export const leaderboardCommand = new SlashCommandBuilder()
       .setDescription('Which board (default: all time)')
       .addChoices(...(Object.entries(PERIOD_LABELS) as [Period, string][]).map(([value, name]) => ({ name, value }))),
   )
-  .addStringOption((o) => o.setName('game').setDescription('Filter by game (default: all games)').addChoices(...GAME_CHOICES));
+  .addStringOption((o) => o.setName('game').setDescription('Start typing a game (default: all games)').setAutocomplete(true));
 
 export const privacyCommand = new SlashCommandBuilder()
   .setName('privacy')
@@ -116,10 +136,16 @@ export async function handleLaunch(
 
 export async function handleLeaderboard(interaction: ChatInputCommandInteraction, store: ScoreStore): Promise<void> {
   if (!interaction.guildId) return;
-  const game = interaction.options.getString('game') as GameId | null;
+  const typed = interaction.options.getString('game');
+  const found = typed ? findGame(typed, LEADERBOARD_GAMES) : null;
+  if (typed && !found) {
+    await interaction.reply({ content: "I don't know that game. Pick one from the list as you type.", flags: MessageFlags.Ephemeral });
+    return;
+  }
+  const game = found?.value ?? null;
   const period = (interaction.options.getString('period') as Period | null) ?? 'all';
   const rows = store.leaderboard(interaction.guildId, game, 10, period);
-  const label = GAME_CHOICES.find((g) => g.value === game)?.name ?? 'All games';
+  const label = found?.name ?? 'All games';
   const medals = ['🥇', '🥈', '🥉'];
   const me = interaction.user.id;
   const mine = rows.some((r) => r.user_id === me) ? null : store.rankOf(interaction.guildId, me, game, period);
@@ -148,7 +174,7 @@ export async function handleLeaderboard(interaction: ChatInputCommandInteraction
 export function helpText(): string {
   return [
     '**Chat games** (anyone can start these in a channel)',
-    '`/trivia start` · `/royale start` · `/laststanding start` · `/minority start` · `/wordguess start` · `/whoami start` · `/wouldyourather`',
+    '`/trivia start` · `/royale start` · `/laststanding start` · `/minority start` · `/wordguess start` · `/whoami start` · `/logo start` · `/emojiquiz start` · `/scramble start` · `/followers start` · `/factorfake start` · `/closest start` · `/hotpotato start` · `/wouldyourather`',
     '**Duels** (challenge someone)',
     '`/tictactoe` · `/fourinarow` · `/fiveinarow` · `/dotsandboxes` · `/matchsticks` · `/mancala` · `/higherlower` · `/hangman` · `/numberduel` · `/reaction` · `/rps`',
     '**Voice channel games** (`/play`, or the 🚀 Activities button in a voice call)',
@@ -166,7 +192,7 @@ export function helpText(): string {
     '**Game menu** `/menu` to browse every game, how it works and how to start it.',
     '**Leaderboards** `/leaderboard`, with daily, weekly, monthly and all-time boards (days in UTC, weeks start Monday).',
     '**Your data** `/privacy` to see, delete or stop recording your scores.',
-    '**Moderators** `/mod games` to see what\'s running · `/mod stop` · `/mod stop-all`.',
+    '**Moderators** `/mod games` to see what\'s running · `/mod skip` a round nobody plays · `/mod remove` a player · `/mod stop` · `/mod stop-all`.',
     '',
     `🎈 ${JUST_FOR_FUN}`,
   ].join('\n');
@@ -297,8 +323,12 @@ export async function handleServerData(interaction: ChatInputCommandInteraction,
   }
 }
 
-/** Suggests quizzes for `/server-data delete-quiz` (server managers only). */
+/** Suggests games for `/leaderboard`, and quizzes for `/server-data delete-quiz` (server managers only). */
 export async function handleAutocomplete(interaction: AutocompleteInteraction, store: ScoreStore): Promise<void> {
+  if (interaction.commandName === 'leaderboard') {
+    await interaction.respond(suggestGames(interaction.options.getFocused(), LEADERBOARD_GAMES)).catch(() => {});
+    return;
+  }
   if (interaction.commandName !== 'server-data' || !interaction.guildId || !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
     await interaction.respond([]).catch(() => {});
     return;

@@ -4,7 +4,7 @@ import type { ScoreStore } from '../store.js';
 import { card, sceneImage } from '../ui/card.js';
 import { pick, rand, sleep } from '../util/random.js';
 import { mentionList, pickRound, plural, resolveCall, runLobby, type PickOption } from './elimination.js';
-import type { ChannelSessions } from './sessions.js';
+import type { ChannelSessions, GameControl } from './sessions.js';
 import { stopGame } from './trivia.js';
 
 const COLOR = 0x3ba55d;
@@ -115,8 +115,8 @@ export async function handleLastStanding(interaction: ChatInputCommandInteractio
     await interaction.reply({ content: "I can't post in this channel.", flags: MessageFlags.Ephemeral });
     return;
   }
-  const abort = new AbortController();
-  if (!deps.sessions.start(interaction.channelId, { game: 'laststanding', guildId: interaction.guildId, ownerId: interaction.user.id, stop: () => abort.abort() })) {
+  const control = deps.sessions.start(interaction.channelId, { game: 'laststanding', guildId: interaction.guildId, ownerId: interaction.user.id });
+  if (!control) {
     await interaction.reply({ content: 'A game is already running in this channel.', flags: MessageFlags.Ephemeral });
     return;
   }
@@ -130,28 +130,30 @@ export async function handleLastStanding(interaction: ChatInputCommandInteractio
       joinSeconds: interaction.options.getInteger('join_seconds') ?? 60,
       minPlayers: 2,
       maxPlayers: MAX_PLAYERS,
-      signal: abort.signal,
+      control,
     });
     if (!players) return;
-    await play(channel, players, interaction.options.getInteger('seconds') ?? 15, abort.signal, interaction.guildId, deps.store);
+    await play(channel, players, interaction.options.getInteger('seconds') ?? 15, control, interaction.guildId, deps.store);
   } finally {
     deps.sessions.end(interaction.channelId);
   }
 }
 
-async function play(channel: SendableChannels, players: string[], seconds: number, signal: AbortSignal, guildId: string | null, store: ScoreStore) {
+async function play(channel: SendableChannels, players: string[], seconds: number, control: GameControl, guildId: string | null, store: ScoreStore) {
   let alive = [...players];
   const outRound = new Map<string, number>();
   let round = 0;
   let idleRounds = 0;
+  /** Players a moderator removed are gone for good, not beaten. */
+  const dropRemoved = () => (alive = alive.filter((id) => !control.removed.has(id)));
   let last: Call | null = null;
 
-  while (alive.length > 1 && round < MAX_ROUNDS && !signal.aborted) {
+  while (alive.length > 1 && round < MAX_ROUNDS && !control.stopped) {
     round++;
     const call: Call = pick(CALLS.filter((c) => c !== last));
     last = call;
     const title = `🎯 Round ${round} · ${call.name}`;
-    const { msg, picks, closedRow } = await pickRound({
+    const { msg, picks, skipped, closedRow } = await pickRound({
       channel,
       prefix: 'lastone',
       color: COLOR,
@@ -160,10 +162,20 @@ async function play(channel: SendableChannels, players: string[], seconds: numbe
       options: call.options,
       alive: new Set(alive),
       seconds,
-      signal,
+      control,
       footer: "Picks are secret · no pick means you're out",
     });
-    if (signal.aborted) break;
+    if (control.stopped) break;
+    dropRemoved();
+    if (skipped) {
+      idleRounds = 0;
+      await msg.edit(card({ color: 0x4e5058, title, body: '⏭️ A moderator skipped this round. Nobody is out.', rows: [closedRow()] })).catch(() => {});
+      continue;
+    }
+    if (alive.length <= 1) {
+      await msg.edit(card({ color: 0x4e5058, title, body: 'A moderator removed players, so the game ends here.', rows: [closedRow()] })).catch(() => {});
+      break;
+    }
 
     const { safe, reveal } = call.roll();
     const res = resolveCall(alive, picks, safe);
@@ -194,11 +206,17 @@ async function play(channel: SendableChannels, players: string[], seconds: numbe
       await channel.send({ content: '💤 Nobody has picked for two rounds, so the game is over. Start a new one with `/laststanding start`.' });
       return;
     }
-    if (alive.length > 1) await sleep(RESULT_PAUSE_MS, signal);
+    if (alive.length > 1) await sleep(RESULT_PAUSE_MS, control.step());
+    dropRemoved();
   }
 
-  if (signal.aborted) {
+  if (control.stopped) {
     await channel.send({ content: '🛑 Last One Standing was stopped.' });
+    return;
+  }
+
+  if (alive.length === 0) {
+    await channel.send({ content: '💤 Nobody is left in the game, so it ends without a winner.' });
     return;
   }
 
@@ -207,7 +225,7 @@ async function play(channel: SendableChannels, players: string[], seconds: numbe
   store.record(
     guildId,
     'laststanding',
-    players.map((id) => ({ userId: id, points: survived(id) * 10 + (winners.has(id) ? 100 : 0), won: winners.has(id) })),
+    players.filter((id) => !control.removed.has(id)).map((id) => ({ userId: id, points: survived(id) * 10 + (winners.has(id) ? 100 : 0), won: winners.has(id) })),
   );
   const runnersUp = players.filter((id) => outRound.get(id) === round);
   await channel.send(

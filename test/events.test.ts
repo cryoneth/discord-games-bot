@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { ChessService, type TourneyEvent } from '../src/activity/chess/service.js';
 import { EVENT_GAME_CHOICES, eventAnnouncer, eventSignupSource, howToJoin } from '../src/commands/event.js';
+import { suggestGames } from '../src/commands/meta.js';
 import { chessSignupSource } from '../src/commands/tournament.js';
 import { REMIND_MS, SignupBoard, type Payload, type Poster } from '../src/events/board.js';
 import { EVENT_LIMITS, EventService, type EventChange } from '../src/events/service.js';
@@ -238,8 +239,10 @@ test('event data: forget-me, server wipe and cleanup after the event', () => {
   done();
 });
 
-test('event games: every /menu game fits in the choices, with sensible join instructions', () => {
-  assert.ok(EVENT_GAME_CHOICES.length <= 25);
+test('event games: every /menu game can be planned, with sensible join instructions', () => {
+  assert.ok(suggestGames('', EVENT_GAME_CHOICES).length <= 25);
+  assert.equal(suggestGames('', EVENT_GAME_CHOICES)[0]!.value, 'other');
+  assert.deepEqual(suggestGames('logo', EVENT_GAME_CHOICES).map((c) => c.value), ['logo']);
   assert.equal(new Set(EVENT_GAME_CHOICES.map((c) => c.value)).size, EVENT_GAME_CHOICES.length);
   assert.match(howToJoin({ game: 'trivia', channel_id: 'c', voice_channel_id: '' }), /<#c> with `\/trivia start`/);
   assert.match(howToJoin({ game: 'chess', channel_id: 'c', voice_channel_id: 'v' }), /Join <#v>.*Chess/);

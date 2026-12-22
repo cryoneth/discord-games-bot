@@ -5,7 +5,7 @@ import { card, sceneImage } from '../ui/card.js';
 import { shuffle, sleep } from '../util/random.js';
 import { MINORITY_QUESTIONS } from './data/minority.js';
 import { mentionList, pickRound, plural, resolveMinority, runLobby } from './elimination.js';
-import type { ChannelSessions } from './sessions.js';
+import type { ChannelSessions, GameControl } from './sessions.js';
 import { stopGame } from './trivia.js';
 
 const COLOR = 0x9b59b6;
@@ -42,8 +42,8 @@ export async function handleMinority(interaction: ChatInputCommandInteraction, d
     await interaction.reply({ content: "I can't post in this channel.", flags: MessageFlags.Ephemeral });
     return;
   }
-  const abort = new AbortController();
-  if (!deps.sessions.start(interaction.channelId, { game: 'minority', guildId: interaction.guildId, ownerId: interaction.user.id, stop: () => abort.abort() })) {
+  const control = deps.sessions.start(interaction.channelId, { game: 'minority', guildId: interaction.guildId, ownerId: interaction.user.id });
+  if (!control) {
     await interaction.reply({ content: 'A game is already running in this channel.', flags: MessageFlags.Ephemeral });
     return;
   }
@@ -58,28 +58,30 @@ export async function handleMinority(interaction: ChatInputCommandInteraction, d
       joinSeconds: interaction.options.getInteger('join_seconds') ?? 60,
       minPlayers: 3,
       maxPlayers: MAX_PLAYERS,
-      signal: abort.signal,
+      control,
     });
     if (!players) return;
-    await play(channel, players, interaction.options.getInteger('seconds') ?? 20, abort.signal, interaction.guildId, deps.store);
+    await play(channel, players, interaction.options.getInteger('seconds') ?? 20, control, interaction.guildId, deps.store);
   } finally {
     deps.sessions.end(interaction.channelId);
   }
 }
 
-async function play(channel: SendableChannels, players: string[], seconds: number, signal: AbortSignal, guildId: string | null, store: ScoreStore) {
+async function play(channel: SendableChannels, players: string[], seconds: number, control: GameControl, guildId: string | null, store: ScoreStore) {
   let alive = [...players];
   const outRound = new Map<string, number>();
   const deck = shuffle(MINORITY_QUESTIONS);
   let round = 0;
   let idleRounds = 0;
+  /** Players a moderator removed are gone for good, not beaten. */
+  const dropRemoved = () => (alive = alive.filter((id) => !control.removed.has(id)));
 
   // Two players can never split into a minority, so the final two share the win.
-  while (alive.length > 2 && round < MAX_ROUNDS && !signal.aborted) {
+  while (alive.length > 2 && round < MAX_ROUNDS && !control.stopped) {
     round++;
     const question = deck[(round - 1) % deck.length]!;
     const title = `🐑 Round ${round} · ${question.q}`;
-    const { msg, picks, closedRow } = await pickRound({
+    const { msg, picks, skipped, closedRow } = await pickRound({
       channel,
       prefix: 'minority',
       color: COLOR,
@@ -88,10 +90,20 @@ async function play(channel: SendableChannels, players: string[], seconds: numbe
       options: question.options.map((label, i) => ({ label, emoji: MARKS[i], style: STYLES[i] })),
       alive: new Set(alive),
       seconds,
-      signal,
+      control,
       footer: "Votes are secret · no vote means you're out",
     });
-    if (signal.aborted) break;
+    if (control.stopped) break;
+    dropRemoved();
+    if (skipped) {
+      idleRounds = 0;
+      await msg.edit(card({ color: 0x4e5058, title, body: '⏭️ A moderator skipped this round. Nobody is out.', rows: [closedRow()] })).catch(() => {});
+      continue;
+    }
+    if (alive.length <= 2) {
+      await msg.edit(card({ color: 0x4e5058, title, body: 'A moderator removed players, so the game ends here.', rows: [closedRow()] })).catch(() => {});
+      break;
+    }
 
     const res = resolveMinority(alive, picks, question.options.length);
     for (const id of [...res.wrong, ...res.missed]) outRound.set(id, round);
@@ -122,11 +134,17 @@ async function play(channel: SendableChannels, players: string[], seconds: numbe
       await channel.send({ content: '💤 Nobody has voted for two rounds, so the game is over. Start a new one with `/minority start`.' });
       return;
     }
-    if (alive.length > 2) await sleep(RESULT_PAUSE_MS, signal);
+    if (alive.length > 2) await sleep(RESULT_PAUSE_MS, control.step());
+    dropRemoved();
   }
 
-  if (signal.aborted) {
+  if (control.stopped) {
     await channel.send({ content: '🛑 Minority Wins was stopped.' });
+    return;
+  }
+
+  if (alive.length === 0) {
+    await channel.send({ content: '💤 Nobody is left in the game, so it ends without a winner.' });
     return;
   }
 
@@ -135,7 +153,7 @@ async function play(channel: SendableChannels, players: string[], seconds: numbe
   store.record(
     guildId,
     'minority',
-    players.map((id) => ({ userId: id, points: survived(id) * 10 + (winners.has(id) ? 100 : 0), won: winners.has(id) })),
+    players.filter((id) => !control.removed.has(id)).map((id) => ({ userId: id, points: survived(id) * 10 + (winners.has(id) ? 100 : 0), won: winners.has(id) })),
   );
   const why = round >= MAX_ROUNDS && alive.length > 2 ? ` That's the ${MAX_ROUNDS}-round limit, so everyone left shares the win.` : '';
   await channel.send(

@@ -58,21 +58,15 @@ export async function handleTrivia(interaction: ChatInputCommandInteraction, dep
   const seconds = interaction.options.getInteger('seconds') ?? 20;
   const pool = shuffle(category ? TRIVIA.filter((q) => q.category === category) : TRIVIA).slice(0, count);
 
-  const abort = new AbortController();
-  const started = deps.sessions.start(interaction.channelId, {
-    game: 'trivia',
-    guildId: interaction.guildId,
-    ownerId: interaction.user.id,
-    stop: () => abort.abort(),
-  });
-  if (!started) {
+  const control = deps.sessions.start(interaction.channelId, { game: 'trivia', guildId: interaction.guildId, ownerId: interaction.user.id });
+  if (!control) {
     await interaction.reply({ content: 'A game is already running in this channel.', flags: MessageFlags.Ephemeral });
     return;
   }
 
   const scores = new Map<string, number>();
   /** Everyone who answered at least once, so a lone right answer among several players still counts. */
-  const played = new Set<string>();
+  const played = control.players;
   const progress = (i: number) => pool.map((_, k) => (k < i ? '●' : k === i ? '◉' : '○')).join('');
   const standings = (n: number) => {
     const ranking = [...scores.entries()].sort((a, b) => b[1] - a[1]).slice(0, n);
@@ -90,9 +84,9 @@ export async function handleTrivia(interaction: ChatInputCommandInteraction, dep
         footer: 'First question in a few seconds · /trivia stop to end early',
       }),
     );
-    await sleep(4000, abort.signal);
+    await sleep(4000, control.step());
 
-    for (let i = 0; i < pool.length && !abort.signal.aborted; i++) {
+    for (let i = 0; i < pool.length && !control.stopped; i++) {
       const q = pool[i]!;
       const options = shuffle(q.answers);
       const correct = options.indexOf(q.answers[0]);
@@ -136,11 +130,18 @@ export async function handleTrivia(interaction: ChatInputCommandInteraction, dep
 
       const collector = msg.createMessageComponentCollector({ componentType: ComponentType.Button, time: seconds * 1000 });
       const onAbort = () => collector.stop('aborted');
-      abort.signal.addEventListener('abort', onAbort, { once: true });
+      const questionOpen = control.step();
+      if (questionOpen.aborted) setImmediate(onAbort);
+      questionOpen.addEventListener('abort', onAbort, { once: true });
+      control.onRemove = (userId) => {
+        answers.delete(userId);
+        scores.delete(userId);
+        scheduleRefresh();
+      };
 
       collector.on('collect', async (btn) => {
         const choice = Number(btn.customId.split(':')[2]);
-        if (!btn.customId.startsWith(`trivia:${nonce}:`) || !Number.isInteger(choice) || choice < 0 || choice > 3) return;
+        if (!btn.customId.startsWith(`trivia:${nonce}:`) || !Number.isInteger(choice) || choice < 0 || choice > 3 || control.blocks(btn)) return;
         if (answers.has(btn.user.id)) {
           await btn.reply({ content: 'You already locked in an answer.', flags: MessageFlags.Ephemeral }).catch(() => {});
           return;
@@ -152,7 +153,9 @@ export async function handleTrivia(interaction: ChatInputCommandInteraction, dep
       });
 
       await new Promise<void>((resolve) => collector.once('end', () => resolve()));
-      abort.signal.removeEventListener('abort', onAbort);
+      questionOpen.removeEventListener('abort', onAbort);
+      control.onRemove = (userId) => void scores.delete(userId);
+      const skipped = control.skipped;
       revealed = true;
       if (refresh) clearTimeout(refresh);
 
@@ -178,14 +181,14 @@ export async function handleTrivia(interaction: ChatInputCommandInteraction, dep
           card({
             color: winners.length ? 0x57f287 : 0xed4245,
             title: q.question,
-            body: `-# ${header}\n✅ **${LETTERS[correct]}. ${options[correct]}**\n${verdict}` + (scores.size ? `\n\n**Standings** ${standings(3)}` : ''),
+            body: `-# ${header}${skipped ? ' · ⏭️ skipped by a moderator' : ''}\n✅ **${LETTERS[correct]}. ${options[correct]}**\n${verdict}` + (scores.size ? `\n\n**Standings** ${standings(3)}` : ''),
             footer: i < pool.length - 1 ? `${progress(i + 1)} · next question in a moment` : progress(pool.length),
             rows: [buttons(true, counts)],
           }),
         )
         .catch(() => {});
 
-      if (i < pool.length - 1) await sleep(4500, abort.signal);
+      if (i < pool.length - 1) await sleep(4500, control.step());
     }
 
     const ranking = [...scores.entries()].sort((a, b) => b[1] - a[1]);
@@ -199,7 +202,7 @@ export async function handleTrivia(interaction: ChatInputCommandInteraction, dep
       }),
     );
 
-    const stopped = abort.signal.aborted;
+    const stopped = control.stopped;
     await channel.send(
       card({
         color: 0xfee75c,
@@ -229,6 +232,6 @@ export async function stopGame(interaction: ChatInputCommandInteraction, deps: D
     await interaction.reply({ content: 'Only the person who started the game (or a moderator) can stop it.', flags: MessageFlags.Ephemeral });
     return;
   }
-  active.stop();
+  active.control.stop();
   await interaction.reply({ content: 'Stopping the game…', flags: MessageFlags.Ephemeral });
 }

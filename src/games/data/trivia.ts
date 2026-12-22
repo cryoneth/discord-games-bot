@@ -1,4 +1,8 @@
-export type TriviaCategory = 'science' | 'geography' | 'history' | 'tech' | 'sports' | 'nature' | 'crypto' | 'pop' | 'general';
+import { QUESTION_BANK } from './questions.js';
+
+export type TriviaCategory =
+  | 'science' | 'geography' | 'history' | 'tech' | 'sports' | 'nature' | 'crypto' | 'pop' | 'general'
+  | 'gaming' | 'food' | 'music' | 'screen';
 
 export interface TriviaQuestion {
   category: TriviaCategory;
@@ -16,10 +20,14 @@ export const CATEGORY_LABELS: Record<TriviaCategory, string> = {
   nature: 'Animals & nature',
   crypto: 'Crypto',
   pop: 'Pop culture',
+  gaming: 'Gaming',
+  food: 'Food & drink',
+  music: 'Music',
+  screen: 'Movies & TV',
   general: 'General knowledge',
 };
 
-export const TRIVIA: TriviaQuestion[] = [
+const QUESTIONS: TriviaQuestion[] = [
   // Science
   { category: 'science', question: 'Which gas do plants absorb from the air for photosynthesis?', answers: ['Carbon dioxide', 'Oxygen', 'Nitrogen', 'Hydrogen'] },
   { category: 'science', question: 'What is the chemical symbol for gold?', answers: ['Au', 'Ag', 'Gd', 'Go'] },
@@ -267,4 +275,53 @@ export const TRIVIA: TriviaQuestion[] = [
   { category: 'general', question: 'How many cards are in a standard deck (without jokers)?', answers: ['52', '48', '54', '56'] },
   { category: 'general', question: 'What is 7 × 8?', answers: ['56', '54', '64', '48'] },
   { category: 'general', question: 'Which language has the word "merci" for "thank you"?', answers: ['French', 'Spanish', 'Italian', 'Portuguese'] },
+];
+
+/** Which category each question bank topic belongs to. */
+const BANK_CATEGORY: Record<(typeof QUESTION_BANK)[number]['id'], TriviaCategory> = {
+  gaming: 'gaming',
+  food: 'food',
+  music: 'music',
+  screen: 'screen',
+  sports: 'sports',
+  history: 'history',
+  animals: 'nature',
+  brands: 'pop',
+  mythology: 'general',
+  body: 'science',
+  words: 'general',
+  internet: 'pop',
+};
+
+/** Bank questions that ask the same as one above. They stay in the ready-made quizzes. */
+const ASKED_ALREADY = new Set([
+  'Which organ makes insulin?',
+  'What carries oxygen in the blood?',
+  'Which vitamin does skin make in sunlight?',
+  'What is the largest organ of the body?',
+  'Who was the first person in space?',
+  'Which empire built Machu Picchu?',
+  'Who was the first woman to win a Nobel Prize?',
+  'Who was the British prime minister for most of World War II?',
+  'How many holes are in a full round of golf?',
+  'How many rings are on the Olympic flag?',
+  'Which Grand Slam is played on clay?',
+  'In which sport can you score a “birdie”?',
+  'Which is the fastest land animal?',
+  'How many legs does a spider have?',
+  'What is a baby kangaroo called?',
+  'What is the largest bird in the world?',
+  'What is a group of lions called?',
+  'What do pandas mostly eat?',
+  'What breed is the dog in the Doge meme?',
+  'Which band sang “Bohemian Rhapsody”?',
+  'Which school does Harry Potter attend?',
+  'What colour is Pac-Man?',
+]);
+
+export const TRIVIA: readonly TriviaQuestion[] = [
+  ...QUESTIONS,
+  ...QUESTION_BANK.flatMap((topic) =>
+    topic.questions.filter(([q]) => !ASKED_ALREADY.has(q)).map(([question, ...answers]): TriviaQuestion => ({ category: BANK_CATEGORY[topic.id], question, answers })),
+  ),
 ];

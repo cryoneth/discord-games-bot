@@ -16,6 +16,7 @@ import type { EventRow } from '../store.js';
 import { log } from '../util/log.js';
 import { parseOffset, parseStart } from '../util/time.js';
 import { GUIDE } from './menu.js';
+import { findGame, suggestGames } from './meta.js';
 
 const ephemeral = { flags: MessageFlags.Ephemeral } as const;
 const ts = (ms: number, style = 'F') => `<t:${Math.floor(ms / 1000)}:${style}>`;
@@ -25,10 +26,10 @@ const COLOR = 0x57f287;
 const NOT_PLANNED = new Set(['wouldyourather', 'reaction']);
 
 /**
- * Every game in `/menu` except one-question votes, plus "anything" for a general game night.
- * Discord allows 25 choices.
+ * Every game in `/menu` except one-question votes, plus "anything" for a general game night
+ * (first, so it's always among the 25 suggestions Discord shows).
  */
-export const EVENT_GAME_CHOICES = [...GUIDE.filter((g) => !NOT_PLANNED.has(g.id)).map((g) => ({ name: g.name, value: g.id })), { name: 'Anything / mixed games', value: 'other' }];
+export const EVENT_GAME_CHOICES = [{ name: 'Anything / mixed games', value: 'other' }, ...GUIDE.filter((g) => !NOT_PLANNED.has(g.id)).map((g) => ({ name: g.name, value: g.id }))];
 
 const gameName = (id: string) => GUIDE.find((g) => g.id === id)?.name ?? 'Game night';
 
@@ -101,7 +102,7 @@ const startOption = (o: SlashCommandStringOption, required: boolean) =>
   o.setName('start').setDescription('When: "in 2h", "18:30", "2026-12-01 18:30" or "now" (UTC unless you set utc_offset)').setRequired(required);
 const offsetOption = (o: SlashCommandStringOption) => o.setName('utc_offset').setDescription('Your time zone for the start time, e.g. +1, -5 or +5:30 (default: UTC)');
 const gameOption = (o: SlashCommandStringOption, required: boolean) =>
-  o.setName('game').setDescription('What you will play').setRequired(required).addChoices(...EVENT_GAME_CHOICES);
+  o.setName('game').setDescription('What you will play: start typing a game').setRequired(required).setAutocomplete(true);
 
 // No default member permissions: everyone can sign up; organiser subcommands check for moderators when they run.
 export const eventCommand = new SlashCommandBuilder()
@@ -198,7 +199,9 @@ export async function handleEvent(interaction: ChatInputCommandInteraction, { ev
     const startsAt = startRaw ? parseStart(startRaw, offset) : undefined;
     if (startsAt === null) return void (await reply("I couldn't read that start time. Try `in 2h`, `18:30` or `2026-12-01 18:30`."));
     const patch: Partial<EventInput> = {};
-    const game = interaction.options.getString('game');
+    const typedGame = interaction.options.getString('game');
+    const game = typedGame ? (findGame(typedGame, EVENT_GAME_CHOICES)?.value ?? null) : null;
+    if (typedGame && !game) return void (await reply("I don't know that game. Pick one from the list as you type."));
     const title = interaction.options.getString('title');
     const note = interaction.options.getString('note');
     const max = interaction.options.getInteger('max_players');
@@ -277,7 +280,9 @@ export async function handleEvent(interaction: ChatInputCommandInteraction, { ev
 export async function handleEventAutocomplete(interaction: AutocompleteInteraction, { events }: Pick<Deps, 'events'>): Promise<void> {
   const guildId = interaction.guildId;
   if (!guildId) return void (await interaction.respond([]).catch(() => {}));
-  const typed = interaction.options.getFocused().toLowerCase();
+  const focused = interaction.options.getFocused(true);
+  if (focused.name === 'game') return void (await interaction.respond(suggestGames(focused.value, EVENT_GAME_CHOICES)).catch(() => {}));
+  const typed = focused.value.toLowerCase();
   const sub = interaction.options.getSubcommand(false);
   const rows = events
     .list(guildId)

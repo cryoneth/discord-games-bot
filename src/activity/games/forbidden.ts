@@ -216,6 +216,15 @@ export class ForbiddenRoom extends BaseRoom<ForbiddenSeat> {
     this.broadcast({ t: 'clue', text } satisfies ForbiddenServerMessage);
   }
 
+  /** Host or moderator: move past a turn nobody is playing. */
+  skip(by: string): boolean {
+    if (this.idle) return false;
+    if (this.phase !== 'between') this.system(`⏭️ ${by} skipped this turn.`);
+    if (this.phase === 'turn') this.endTurn();
+    else this.nextTurn(false);
+    return true;
+  }
+
   // ── Flow ─────────────────────────────────────────────────────────────────
 
   private drawCard(): void {

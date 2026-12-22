@@ -278,7 +278,7 @@ export function startWebServer({ config, store, discord, chess }: Deps) {
     const send = (msg: ServerMessage) => {
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
     };
-    const conn: HubConn = { send };
+    const conn: HubConn = { send, close: () => ws.close(1008, 'removed') };
     const bucket = new TokenBucket(60, 40);
     const guessBucket = new TokenBucket(3, 1.5);
     let identity: Identity | null = null;
@@ -336,6 +336,7 @@ export function startWebServer({ config, store, discord, chess }: Deps) {
           invites.track(room);
         }
         if (userConnCount(identity.id) >= MAX_CONNS_PER_USER) return fail('Too many open sessions.');
+        if (room.isRemoved(identity.id) && !identity.mod) return fail('A moderator removed you from this session.');
         if (!room.join({ id: identity.id, name: identity.name, mod: identity.mod }, conn)) return fail('This activity is full.');
         connsByUser.set(identity.id, userConnCount(identity.id) + 1);
         audit('activity.join', {
@@ -354,7 +355,8 @@ export function startWebServer({ config, store, discord, chess }: Deps) {
         return send({ t: 'g', m: { t: 'chat', kind: 'private', text: 'Slow down a little!' } });
       }
       // Hub-level actions (switch game, back to menu, moderator takeover); in-game messages are too frequent.
-      if (msg.t === 'choose' || msg.t === 'menu' || msg.t === 'takeover') audit(`activity.${msg.t}`, { guildId: identity.guildId, channelId: identity.channelId, userId: identity.id, game: msg.t === 'choose' ? msg.game : undefined });
+      if (msg.t === 'choose' || msg.t === 'menu' || msg.t === 'takeover' || msg.t === 'skip' || msg.t === 'kick')
+        audit(`activity.${msg.t}`, { guildId: identity.guildId, channelId: identity.channelId, userId: identity.id, game: msg.t === 'choose' ? msg.game : undefined, targetId: msg.t === 'kick' ? String(msg.id).slice(0, 32) : undefined });
       try {
         room?.handle(identity.id, msg);
       } catch (err) {
@@ -411,6 +413,16 @@ export function startWebServer({ config, store, discord, chess }: Deps) {
       }
       return n;
     },
+    /** `/mod skip` for the activity in this voice channel. */
+    skipActivity: (guildId: string, channelId: string, userId: string): 'skipped' | 'nothing' | 'none' => {
+      const here = [...rooms.values()].filter((r) => r.guildId === guildId && r.channelId === channelId && r.connectedCount > 0);
+      if (!here.length) return 'none';
+      return here.filter((r) => r.skip(r.nameOf(userId) ?? 'A moderator')).length ? 'skipped' : 'nothing';
+    },
+    /** `/mod remove`: takes a player out of every activity on the server. Returns where they were. */
+    removeFromActivities: (guildId: string, userId: string): string[] =>
+      [...rooms.values()].filter((r) => r.guildId === guildId && r.kick(userId)).map((r) => (r.channelId ? `the Activity in <#${r.channelId}>` : 'an Activity')),
+    allowInActivities: (guildId: string, userId: string): boolean => [...rooms.values()].filter((r) => r.guildId === guildId && r.allow(userId)).length > 0,
     close: async () => {
       await invites.shutdown();
       return new Promise<void>((done) => {

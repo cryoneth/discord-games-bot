@@ -1,4 +1,17 @@
+import { QUESTION_BANK, type BankTopic } from '../../games/data/questions.js';
 import type { Quiz } from '../../shared/quiz.js';
+
+/** Turns a question bank topic into a quiz. The right answer's spot varies, but stays the same on every start. */
+function fromBank(topic: BankTopic): Quiz {
+  return {
+    id: `builtin:${topic.id}`,
+    title: topic.title,
+    questions: topic.questions.map(([q, right, ...wrong], i) => {
+      const correct = (q.length + i) % 4;
+      return { q, answers: wrong.toSpliced(correct, 0, right), correct, seconds: 20 };
+    }),
+  };
+}
 
 /** Quizzes available on every server. Ids start with "builtin:" so they never collide with saved ones. */
 export const BUILTIN_QUIZZES: Quiz[] = [
@@ -291,4 +304,5 @@ export const BUILTIN_QUIZZES: Quiz[] = [
       { q: 'Which Michael Jackson album is usually called the best-selling of all time?', answers: ['Bad', 'Thriller', 'Off the Wall', 'Dangerous'], correct: 1, seconds: 20 },
     ],
   },
+  ...QUESTION_BANK.map(fromBank),
 ];

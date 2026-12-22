@@ -22,6 +22,11 @@ import { handleMod } from './commands/mod.js';
 import { handleMusic, handleMusicButton, isMusicButton } from './commands/music.js';
 import { loadConfig } from './config.js';
 import { handleDots, handleFourInARow, handleGomoku, handleHigherLower, handleMancala, handleNim, handleTicTacToe } from './games/boardgames.js';
+import { handleClosest } from './games/closest.js';
+import { handleFactorfake } from './games/factorfake.js';
+import { handleFollowers } from './games/followers.js';
+import { handleHotpotato } from './games/hotpotato.js';
+import { handleLogo } from './games/logo.js';
 import { handleReaction } from './games/reaction.js';
 import { handleHangman, handleNumberDuel } from './games/secretduels.js';
 import { handleLastStanding } from './games/laststanding.js';
@@ -32,6 +37,7 @@ import { ChannelSessions } from './games/sessions.js';
 import { handleTrivia } from './games/trivia.js';
 import { handleWhoami } from './games/whoami.js';
 import { handleWordguess } from './games/wordguess.js';
+import { handleEmojiquiz, handleScramble } from './games/wordplay.js';
 import { handleWouldYouRather } from './games/wyr.js';
 import { setModRoles } from './moderation.js';
 import { ScoreStore } from './store.js';
@@ -70,6 +76,20 @@ async function route(interaction: ChatInputCommandInteraction): Promise<void> {
       return handleWordguess(interaction, { store, sessions });
     case 'whoami':
       return handleWhoami(interaction, { store, sessions });
+    case 'logo':
+      return handleLogo(interaction, { store, sessions });
+    case 'emojiquiz':
+      return handleEmojiquiz(interaction, { store, sessions });
+    case 'scramble':
+      return handleScramble(interaction, { store, sessions });
+    case 'followers':
+      return handleFollowers(interaction, { store, sessions });
+    case 'factorfake':
+      return handleFactorfake(interaction, { store, sessions });
+    case 'closest':
+      return handleClosest(interaction, { store, sessions });
+    case 'hotpotato':
+      return handleHotpotato(interaction, { store, sessions });
     case 'tictactoe':
       return handleTicTacToe(interaction, { store });
     case 'fourinarow':
@@ -121,6 +141,7 @@ async function route(interaction: ChatInputCommandInteraction): Promise<void> {
 /** Chat games post and edit messages (with board images) in the channel, not only interaction replies. */
 const CHAT_GAMES = new Set([
   'trivia', 'royale', 'laststanding', 'minority', 'wordguess', 'whoami', 'tictactoe', 'fourinarow', 'rps', 'dotsandboxes', 'matchsticks',
+  'logo', 'emojiquiz', 'scramble', 'followers', 'factorfake', 'closest', 'hotpotato',
   'fiveinarow', 'mancala', 'higherlower', 'hangman', 'numberduel', 'reaction', 'wouldyourather',
 ]);
 

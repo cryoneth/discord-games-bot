@@ -73,8 +73,8 @@ export async function handleWordguess(interaction: ChatInputCommandInteraction, 
 async function runWordGuess(trigger: ChatInputCommandInteraction | ButtonInteraction, ctx: Context, deps: Deps): Promise<void> {
   const { maxGuesses } = ctx;
   const answer = pick(ANSWERS);
-  const abort = new AbortController();
-  if (!deps.sessions.start(ctx.channelId, { game: 'wordguess', guildId: ctx.guildId, ownerId: ctx.hostId, stop: () => abort.abort() })) {
+  const control = deps.sessions.start(ctx.channelId, { game: 'wordguess', guildId: ctx.guildId, ownerId: ctx.hostId });
+  if (!control) {
     await trigger.reply({ content: 'A game is already running in this channel.', flags: MessageFlags.Ephemeral });
     return;
   }
@@ -99,7 +99,7 @@ async function runWordGuess(trigger: ChatInputCommandInteraction | ButtonInterac
       let body: string;
       if (winner) body = `🎉 **<@${winner}> solved it in ${guesses.length} guess${guesses.length === 1 ? '' : 'es'}!** The word was **${answer.toUpperCase()}**.`;
       else if (over) {
-        const why = abort.signal.aborted ? '🛑 **Game stopped.**' : guesses.length >= maxGuesses ? '😵 **Out of guesses!**' : "⏰ **Time's up!**";
+        const why = control.stopped ? '🛑 **Game stopped.**' : control.skipped ? '⏭️ **Skipped by a moderator.**' : guesses.length >= maxGuesses ? '😵 **Out of guesses!**' : "⏰ **Time's up!**";
         body = `${why} The word was **${answer.toUpperCase()}**.`;
       }
       else
@@ -123,15 +123,16 @@ async function runWordGuess(trigger: ChatInputCommandInteraction | ButtonInterac
     await new Promise<void>((resolve) => {
       const collector = msg.createMessageComponentCollector({ componentType: ComponentType.Button, time: GAME_MINUTES * 60_000 });
       const onAbort = () => collector.stop('aborted');
-      abort.signal.addEventListener('abort', onAbort, { once: true });
+      const open = control.step();
+      open.addEventListener('abort', onAbort, { once: true });
       collector.once('end', () => {
-        abort.signal.removeEventListener('abort', onAbort);
+        open.removeEventListener('abort', onAbort);
         over = true;
         resolve();
       });
 
       collector.on('collect', async (btn) => {
-        if (btn.customId !== `${id}:guess` || over) return;
+        if (btn.customId !== `${id}:guess` || over || control.blocks(btn)) return;
         const modalId = `${id}:modal:${btn.id}`;
         await btn
           .showModal(
@@ -153,10 +154,12 @@ async function runWordGuess(trigger: ChatInputCommandInteraction | ButtonInterac
         const word = submit.fields.getTextInputValue('word').trim().toLowerCase();
         const nope = (content: string) => submit.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => {});
         if (over) return nope('This puzzle is already over.');
+        if (control.removed.has(submit.user.id)) return nope('A moderator removed you from this game.');
         if (!/^[a-z]{5}$/.test(word)) return nope('Guesses must be exactly five letters (A–Z).');
         if (!VALID_GUESSES.has(word)) return nope(`**${word.toUpperCase()}** isn't in my word list. Try another word (this didn't use up a guess).`);
         if (guesses.some((g) => g.word === word)) return nope(`**${word.toUpperCase()}** was already guessed.`);
 
+        control.players.add(submit.user.id);
         guesses.push({ word, userId: submit.user.id, score: scoreGuess(word, answer) });
         if (word === answer) winner = submit.user.id;
         if (winner || guesses.length >= maxGuesses) {
@@ -172,7 +175,7 @@ async function runWordGuess(trigger: ChatInputCommandInteraction | ButtonInterac
     });
 
     // Everyone who guessed gets a little for playing; the solver gets a bonus for each unused guess.
-    const players = [...new Set(guesses.map((g) => g.userId))];
+    const players = [...new Set(guesses.map((g) => g.userId))].filter((userId) => !control.removed.has(userId));
     deps.store.record(
       ctx.guildId,
       'wordguess',

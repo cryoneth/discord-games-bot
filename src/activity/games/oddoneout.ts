@@ -185,6 +185,23 @@ export class OddOneOutRoom extends BaseRoom<OddSeat> {
     }
   }
 
+  /** Host or moderator: move past whoever isn't playing. */
+  skip(by: string): boolean {
+    if (this.idle) return false;
+    const phase = this.phase;
+    this.clearTimers();
+    if (phase === 'clues') {
+      this.system(`⏭️ ${by} skipped ${this.players.get(this.turnId() ?? '')?.name ?? 'a player'}'s clue.`);
+      this.turnIndex++;
+      this.startTurn();
+    } else if (phase === 'vote') {
+      this.system(`⏭️ ${by} closed the vote.`);
+      this.tally();
+    } else if (phase === 'guess') this.finishRound(null);
+    else this.nextRound();
+    return true;
+  }
+
   // ── Flow ─────────────────────────────────────────────────────────────────
 
   private pickPair(): [string, string] {

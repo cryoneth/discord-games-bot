@@ -39,6 +39,13 @@ export const GUIDE: GuideEntry[] = [
   { id: 'minority', name: 'Minority Wins', kind: 'group', short: 'Only the least popular answer survives', players: '3–250 players', how: 'Each round asks a question with no right answer. Vote in secret: only the players who picked the least popular answer survive. A tie keeps everyone in. The final two share the win.', start: '`/minority start` · options: `join_seconds`, `seconds`' },
   { id: 'wordguess', name: 'Word guess', kind: 'group', short: 'The channel shares guesses to find a five-letter word', players: 'Any number of players', how: 'Everyone shares one set of guesses to find a secret five-letter word. Green is the right letter in the right spot, yellow is in the word but elsewhere.', start: '`/wordguess start` · option: `guesses`' },
   { id: 'whoami', name: 'Who am I?', kind: 'group', short: 'Guess the famous person from hints that get easier', players: 'Any number of players', how: 'The bot thinks of someone famous (or a fictional character) and drops a hint every few seconds: what they do, when and where, facts, an emoji clue, then the shape of their name. Click Guess as soon as you know. Fewer hints means more points, and typos are forgiven.', start: '`/whoami start` · options: `rounds`, `category`, `seconds`' },
+  { id: 'logo', name: 'Guess the Logo', kind: 'group', short: 'A zoomed-in logo that slowly zooms out', players: 'Any number of players', how: 'You see a tiny detail of a brand, app, car or game logo. It zooms out step by step, then shows its colour, category and the shape of the name. Click Guess as soon as you know it. Earlier is worth more, and typos are forgiven.', start: '`/logo start` · options: `rounds`, `category`, `seconds`' },
+  { id: 'emojiquiz', name: 'Emoji Quiz', kind: 'group', short: 'Work out the film, song or saying from emoji', players: 'Any number of players', how: 'A row of emoji stands for a film, show, song, game, book, brand or saying. Click Guess when you know it. Hints come every few seconds, and fewer hints means more points.', start: '`/emojiquiz start` · options: `rounds`, `category`, `seconds`' },
+  { id: 'scramble', name: 'Word Scramble', kind: 'group', short: 'Unscramble the word before anyone else', players: 'Any number of players', how: 'The letters of an everyday word are mixed up. First to put them back in order wins the round. Letters are filled in as time runs out, and the points go down.', start: '`/scramble start` · options: `rounds`, `seconds`' },
+  { id: 'followers', name: 'More or Less', kind: 'group', short: 'Who has more Instagram followers?', players: 'Any number of players', how: 'You see how many Instagram followers one celebrity has. Does the next one have more or less? Pick in secret; right answers in a row score a bonus. Counts are rounded and from late 2026.', start: '`/followers start` · options: `rounds`, `seconds`' },
+  { id: 'factorfake', name: 'Fact or Fake', kind: 'group', short: 'Spot which surprising statements are true', players: 'Any number of players', how: 'Some statements are true and some are nonsense. Pick Fact or Fake in secret, then see why. Right answers in a row score a bonus.', start: '`/factorfake start` · options: `rounds`, `seconds`' },
+  { id: 'closest', name: 'Closest Wins', kind: 'group', short: 'Estimate a number. The nearest guesses score', players: 'Any number of players', how: 'Every answer is a number hardly anyone knows. Type your best guess in secret: the three closest score 100, 60 and 30, and hitting it exactly adds 50.', start: '`/closest start` · options: `rounds`, `seconds`' },
+  { id: 'hotpotato', name: 'Hot Potato', kind: 'group', short: 'Throw it before it blows up', players: '2–25 players', how: 'Someone gets a potato with a hidden fuse. Throw it to a random player before it blows. Every second you hold it is a point, if you get rid of it in time. Caught holding it and you’re out. Last player left wins.', start: '`/hotpotato start` · option: `join_seconds`' },
   { id: 'wouldyourather', name: 'Would you rather', kind: 'group', short: 'An anonymous two-option vote', players: 'Any number of players', how: 'Vote for one of two options. Votes are anonymous and you can change yours until it closes. Then see how the channel split.', start: '`/wouldyourather` · option: `seconds`' },
   // ── Duels ──
   { id: 'tictactoe', name: 'Tic-tac-toe', kind: 'duel', short: 'Classic three in a row', players: '2 players', how: 'Take turns placing X and O on a 3×3 grid. Three in a row wins.', start: '`/tictactoe opponent:@someone`' },
@@ -68,7 +75,7 @@ const KIND_LABEL: Record<Kind, string> = { group: 'Group game in chat', duel: 'D
 function overview(): string {
   const list = (kind: Kind) => GUIDE.filter((g) => g.kind === kind).map((g) => g.name).join(' · ');
   return [
-    'Pick a game from the list below to see how it works and how to start it.',
+    'Pick a game from the lists below to see how it works and how to start it.',
     '',
     '**Group games in chat** (anyone can start one, everyone joins with buttons)',
     list('group'),
@@ -96,7 +103,7 @@ function rulesText(): string {
     '• Only the person who started a game (or a server manager) can stop it.',
     '• Only server managers can delete quizzes or the server’s data.',
     '• Moderators organise chess tournaments (`/tournament`) and plan events for any game (`/event`). Anyone can sign up ahead of time and gets pinged when it starts.',
-    '• Moderators can stop or decide any game.',
+    '• Moderators can stop or decide any game, skip a round nobody is playing (`/mod skip`) and take a player out (`/mod remove`).',
     '• `/privacy` lets you see or delete your own records.',
   ].join('\n');
 }
@@ -119,11 +126,12 @@ export function guideCard(id: string | null) {
 }
 
 /**
- * The dropdowns under the card. Discord allows 25 options per dropdown, so chat games and
- * Activity games each get their own. Exported for tests.
+ * The dropdowns under the card. Discord allows 25 options per dropdown, so group games,
+ * duels and Activity games each get their own. Exported for tests.
  */
 export const MENU_GROUPS: { key: string; placeholder: string; overview: boolean; entries: GuideEntry[] }[] = [
-  { key: 'chat', placeholder: 'Chat games and duels…', overview: true, entries: GUIDE.filter((g) => g.kind !== 'voice') },
+  { key: 'chat', placeholder: 'Group games in chat…', overview: true, entries: GUIDE.filter((g) => g.kind === 'group' || g.kind === 'info') },
+  { key: 'duel', placeholder: 'Duels…', overview: false, entries: GUIDE.filter((g) => g.kind === 'duel') },
   { key: 'voice', placeholder: 'Voice channel games…', overview: false, entries: GUIDE.filter((g) => g.kind === 'voice') },
 ];
 

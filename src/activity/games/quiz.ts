@@ -157,6 +157,16 @@ export class QuizRoom extends BaseRoom<QuizSeat> {
     }
   }
 
+  /** Host or moderator: straight to the answer, or past it to the next question. */
+  skip(by: string): boolean {
+    if (this.idle) return false;
+    if (this.phase === 'question') {
+      this.system(`⏭️ ${by} skipped ahead to the answer.`);
+      this.showAnswer();
+    } else this.advance();
+    return true;
+  }
+
   // ── Flow ─────────────────────────────────────────────────────────────────
 
   private intro(): void {
@@ -215,7 +225,7 @@ export class QuizRoom extends BaseRoom<QuizSeat> {
   }
 
   private advance(): void {
-    if (this.phase !== 'reveal') return;
+    if (this.phase !== 'reveal' && this.phase !== 'intro') return;
     this.clearTimers();
     this.index++;
     if (this.index >= this.questions.length) return this.finish();

@@ -10,13 +10,14 @@ import { CATEGORY_LABELS, TRIVIA } from '../src/games/data/trivia.js';
 import { PAIR_DAILY_LIMIT, takePairSlot } from '../src/games/duel.js';
 import { JUST_FOR_FUN } from '../src/shared/protocol.js';
 import { simulate } from '../src/games/royale.js';
+import { GameControl } from '../src/games/sessions.js';
 import { periodRange, ScoreStore, type Period } from '../src/store.js';
 
 test('royale always produces exactly one winner', async () => {
   for (let n = 2; n <= 40; n += 7) {
     const players = Array.from({ length: n }, (_, i) => String(i));
     let lastAlive = -1;
-    const { winner, rounds } = await simulate(players, new AbortController().signal, async (_r, lines, alive) => {
+    const { winner, rounds } = await simulate(players, new GameControl(), async (_r, lines, alive) => {
       assert.ok(lines.length > 0);
       lastAlive = alive;
     }, 0);
@@ -27,9 +28,9 @@ test('royale always produces exactly one winner', async () => {
 });
 
 test('royale can be aborted', async () => {
-  const ac = new AbortController();
-  ac.abort();
-  const { winner } = await simulate(['a', 'b', 'c'], ac.signal, async () => {}, 0);
+  const control = new GameControl();
+  control.stop();
+  const { winner } = await simulate(['a', 'b', 'c'], control, async () => {}, 0);
   assert.equal(winner, null);
 });
 

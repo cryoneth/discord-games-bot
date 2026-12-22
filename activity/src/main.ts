@@ -1,6 +1,6 @@
 import { DiscordSDK } from '@discord/embedded-app-sdk';
-import { GAMES, JUST_FOR_FUN, type ClientMessage, type GameId, type HubPlayer, type ServerMessage } from '../../src/shared/protocol';
-import { button, card, el, renderPlayers, swapKeepScroll, toast, waiting, type Ctx, type View } from './core';
+import { gameInfo, GAMES, JUST_FOR_FUN, type ClientMessage, type GameId, type HubPlayer, type ServerMessage } from '../../src/shared/protocol';
+import { button, card, el, renderPlayers, setPlayerAction, swapKeepScroll, toast, waiting, type Ctx, type View } from './core';
 import { icon, type IconName } from './icons';
 import { isMuted, onMuteChange, play, setMuted } from './sfx';
 import { createChess } from './games/chess';
@@ -74,6 +74,49 @@ stopButton.onclick = () => {
   }
 };
 
+/** Host and moderators: move on when someone isn't drawing, answering or giving a clue. */
+const skipButton = el('button', { type: 'button', className: 'end-game', title: 'Skip this turn' }, icon('skip'), el('span', { className: 'lbl', textContent: ' Skip' }));
+skipButton.onclick = () => {
+  send({ t: 'skip' });
+  // Guards against a double tap skipping two turns.
+  skipButton.disabled = true;
+  setTimeout(() => (skipButton.disabled = false), 1200);
+};
+
+/** Moderators: a Remove button on every other player's row. Lists redraw often, so "tap again" lives out here. */
+let armedKick = '';
+setPlayerAction((row) => {
+  if (!amMod || row.id === me || !players.some((p) => p.id === row.id)) return null;
+  const b = el('button', { type: 'button', className: 'kick-btn' });
+  const draw = () => {
+    const armed = armedKick === row.id;
+    b.textContent = armed ? 'Remove?' : '✕';
+    b.title = armed ? `Tap again to remove ${row.name}` : `Remove ${row.name} (moderator)`;
+    b.setAttribute('aria-label', b.title);
+    b.classList.toggle('armed', armed);
+  };
+  draw();
+  b.onclick = () => {
+    if (armedKick === row.id) {
+      armedKick = '';
+      send({ t: 'kick', id: row.id });
+    } else {
+      armedKick = row.id;
+      setTimeout(() => {
+        if (armedKick !== row.id) return;
+        armedKick = '';
+        // The list may have been redrawn since, so reset whichever button is on screen now.
+        for (const x of document.querySelectorAll<HTMLButtonElement>('.kick-btn.armed')) {
+          x.textContent = '✕';
+          x.classList.remove('armed');
+        }
+      }, 3000);
+    }
+    draw();
+  };
+  return b;
+});
+
 /** Back to the game picker, for the host (or a moderator) between games. Text on desktop, just the arrow on phones. */
 const backButton = el('button', { type: 'button', className: 'end-game back-btn', title: 'All games' }, icon('back'), el('span', { className: 'lbl', textContent: ' All games' }));
 backButton.onclick = () => send({ t: 'menu' });
@@ -109,13 +152,14 @@ const syncEndButton = () => {
   const host = isHost();
   const showBack = !!game && !playing && backAllowed && (host || amMod);
   backButton.classList.toggle('hidden', !showBack);
+  skipButton.classList.toggle('hidden', !(playing && game && gameInfo(game).skippable && (host || amMod)));
   endButton.classList.toggle('hidden', !(playing && game && host));
   takeoverButton.classList.toggle('hidden', !(game && amMod && !host));
   // Between games the back button already does what Stop would.
   stopButton.classList.toggle('hidden', !(game && amMod && !host) || showBack);
   // Lives in the current screen's top bar so it never covers game content.
   const slot = app.querySelector('.end-slot');
-  for (const b of [endButton, takeoverButton, stopButton]) if (slot && b.parentElement !== slot) slot.append(b);
+  for (const b of [skipButton, endButton, takeoverButton, stopButton]) if (slot && b.parentElement !== slot) slot.append(b);
   const left = app.querySelector('.top-left');
   if (left && left.firstChild !== backButton) left.prepend(backButton);
   // In a game: at the end of the top bar's left cell. On the picker: top-right corner of the header.

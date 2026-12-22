@@ -16,13 +16,15 @@ export interface GameInfo {
   maxPlayers: number;
   /** Shown on the picker instead of "min–max players". */
   playersLabel?: string;
+  /** Has turns or rounds that the host or a moderator can skip. */
+  skippable?: boolean;
 }
 
 export const GAMES: readonly GameInfo[] = [
-  { id: 'drawing', name: 'Sketch Party', emoji: '🎨', blurb: 'Take turns drawing a secret word while everyone races to guess it.', minPlayers: 2, maxPlayers: 16 },
-  { id: 'oddoneout', name: 'Odd One Out', emoji: '🕵️', blurb: 'Everyone shares a secret word except one player. Give clues, then vote out the odd one.', minPlayers: 3, maxPlayers: 12 },
-  { id: 'forbidden', name: 'Forbidden Words', emoji: '🚫', blurb: 'Describe the word to your team without saying any of the banned words.', minPlayers: 4, maxPlayers: 16 },
-  { id: 'quiz', name: 'Quiz Arena', emoji: '⚡', blurb: 'Fast live quizzes. Play a built-in one or build your own for the server.', minPlayers: 1, maxPlayers: 16 },
+  { id: 'drawing', name: 'Sketch Party', emoji: '🎨', blurb: 'Take turns drawing a secret word while everyone races to guess it.', minPlayers: 2, maxPlayers: 16, skippable: true },
+  { id: 'oddoneout', name: 'Odd One Out', emoji: '🕵️', blurb: 'Everyone shares a secret word except one player. Give clues, then vote out the odd one.', minPlayers: 3, maxPlayers: 12, skippable: true },
+  { id: 'forbidden', name: 'Forbidden Words', emoji: '🚫', blurb: 'Describe the word to your team without saying any of the banned words.', minPlayers: 4, maxPlayers: 16, skippable: true },
+  { id: 'quiz', name: 'Quiz Arena', emoji: '⚡', blurb: 'Fast live quizzes. Play a built-in one or build your own for the server.', minPlayers: 1, maxPlayers: 16, skippable: true },
   { id: 'market', name: 'Perp Arena', emoji: '📈', blurb: 'A trading simulator with play money: leverage, funding, liquidations and yield farms.', minPlayers: 1, maxPlayers: 16 },
   { id: 'massreaction', name: 'Mass Reaction', emoji: '🚦', blurb: 'Tap the moment it turns green. Too early or too slow and you’re out. Built for big crowds.', minPlayers: 2, maxPlayers: 100 },
   { id: 'landgrab', name: 'Land Grab', emoji: '🗺️', blurb: 'Draw loops to claim land, cut other players’ trails, and hold the most land when time runs out.', minPlayers: 1, maxPlayers: 100 },
@@ -54,6 +56,10 @@ export type ClientMessage =
   | { t: 'menu' }
   /** Moderator: become the host. */
   | { t: 'takeover' }
+  /** Host or moderator: skip the current turn or round (e.g. someone isn't playing). */
+  | { t: 'skip' }
+  /** Moderator: remove a player from the session. */
+  | { t: 'kick'; id: string }
   /** A message for the current game. */
   | { t: 'g'; m: { t: string } & Record<string, unknown> };
 

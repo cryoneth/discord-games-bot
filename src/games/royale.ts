@@ -12,7 +12,7 @@ import type { ScoreStore } from '../store.js';
 import { card, ROW, sceneImage } from '../ui/card.js';
 import { pick, rand, shuffle, sleep } from '../util/random.js';
 import { ELIMINATIONS, FLAVOR, REVIVALS, SOLO_ELIMINATIONS } from './data/royale.js';
-import type { ChannelSessions } from './sessions.js';
+import type { ChannelSessions, GameControl } from './sessions.js';
 import { stopGame } from './trivia.js';
 
 const MAX_PLAYERS = 100;
@@ -46,14 +46,15 @@ export async function handleRoyale(interaction: ChatInputCommandInteraction, dep
 
   const hostId = interaction.user.id;
   const joinSeconds = interaction.options.getInteger('join_seconds') ?? 60;
-  const abort = new AbortController();
-  if (!deps.sessions.start(interaction.channelId, { game: 'royale', guildId: interaction.guildId, ownerId: hostId, stop: () => abort.abort() })) {
+  const control = deps.sessions.start(interaction.channelId, { game: 'royale', guildId: interaction.guildId, ownerId: hostId });
+  if (!control) {
     await interaction.reply({ content: 'A game is already running in this channel.', flags: MessageFlags.Ephemeral });
     return;
   }
 
   try {
-    const players = new Set<string>([hostId]);
+    const { players } = control;
+    players.add(hostId);
     const closesAt = Math.floor(Date.now() / 1000) + joinSeconds;
     const nonce = Date.now().toString(36);
 
@@ -82,11 +83,13 @@ export async function handleRoyale(interaction: ChatInputCommandInteraction, dep
 
     const collector = lobby.createMessageComponentCollector({ componentType: ComponentType.Button, time: joinSeconds * 1000 });
     const onAbort = () => collector.stop('aborted');
-    abort.signal.addEventListener('abort', onAbort, { once: true });
+    const lobbyOpen = control.step();
+    lobbyOpen.addEventListener('abort', onAbort, { once: true });
+    control.onRemove = () => void lobby.edit(lobbyCard(false)).catch(() => {});
 
     collector.on('collect', async (btn) => {
       const action = btn.customId.split(':')[2];
-      if (!btn.customId.startsWith(`royale:${nonce}:`)) return;
+      if (!btn.customId.startsWith(`royale:${nonce}:`) || control.blocks(btn)) return;
       if (action === 'start') {
         if (btn.user.id !== hostId) {
           await btn.reply({ content: 'Only the host can start early.', flags: MessageFlags.Ephemeral }).catch(() => {});
@@ -119,10 +122,11 @@ export async function handleRoyale(interaction: ChatInputCommandInteraction, dep
     });
 
     await new Promise<void>((resolve) => collector.once('end', () => resolve()));
-    abort.signal.removeEventListener('abort', onAbort);
+    lobbyOpen.removeEventListener('abort', onAbort);
+    control.onRemove = null;
     await lobby.edit(lobbyCard(true)).catch(() => {});
 
-    if (abort.signal.aborted) {
+    if (control.stopped) {
       await channel.send({ content: '🛑 The battle royale was cancelled.' });
       return;
     }
@@ -131,7 +135,7 @@ export async function handleRoyale(interaction: ChatInputCommandInteraction, dep
       return;
     }
 
-    const { winner, kills, rounds } = await simulate([...players], abort.signal, async (round, lines, alive) => {
+    const { winner, kills, rounds } = await simulate([...players], control, async (round, lines, alive) => {
       const total = players.size;
       await channel.send(
         card({
@@ -143,8 +147,8 @@ export async function handleRoyale(interaction: ChatInputCommandInteraction, dep
       );
     });
 
-    if (abort.signal.aborted || !winner) {
-      await channel.send({ content: '🛑 The battle royale was stopped.' });
+    if (control.stopped || !winner) {
+      await channel.send({ content: control.stopped ? '🛑 The battle royale was stopped.' : '💤 Nobody is left, so the battle royale ends without a winner.' });
       return;
     }
 
@@ -176,17 +180,21 @@ export async function handleRoyale(interaction: ChatInputCommandInteraction, dep
  */
 export async function simulate(
   playerIds: string[],
-  signal: AbortSignal,
+  control: GameControl,
   announce: (round: number, lines: string[], alive: number) => Promise<void>,
   roundDelayMs = 5000,
 ): Promise<{ winner: string | null; kills: Map<string, number>; rounds: number }> {
   let alive = shuffle(playerIds);
-  const dead: string[] = [];
+  let dead: string[] = [];
+  const dropRemoved = () => {
+    alive = alive.filter((id) => !control.removed.has(id));
+    dead = dead.filter((id) => !control.removed.has(id));
+  };
   const kills = new Map<string, number>();
   const fill = (tpl: string, a: string, b?: string) => tpl.replaceAll('{a}', `<@${a}>`).replaceAll('{b}', b ? `<@${b}>` : '');
   let round = 0;
 
-  while (alive.length > 1 && !signal.aborted) {
+  while (alive.length > 1 && !control.stopped) {
     round++;
     const lines: string[] = [];
     // Bigger lobbies get more events per round so games don't drag.
@@ -228,8 +236,9 @@ export async function simulate(
     }
 
     await announce(round, lines, alive.length);
-    if (alive.length > 1) await sleep(roundDelayMs, signal);
+    if (alive.length > 1) await sleep(roundDelayMs, control.step());
+    dropRemoved();
   }
 
-  return { winner: signal.aborted ? null : (alive[0] ?? null), kills, rounds: round };
+  return { winner: control.stopped ? null : (alive[0] ?? null), kills, rounds: round };
 }

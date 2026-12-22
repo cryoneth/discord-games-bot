@@ -8,6 +8,7 @@ import {
   type SendableChannels,
 } from 'discord.js';
 import { card, nonce as makeNonce, ROW, type Card } from '../ui/card.js';
+import type { GameControl } from './sessions.js';
 
 /**
  * Shared plumbing for big-group elimination games in chat (Last One Standing,
@@ -35,7 +36,8 @@ export interface LobbyOptions {
   joinSeconds: number;
   minPlayers: number;
   maxPlayers: number;
-  signal: AbortSignal;
+  /** Joining players land in `control.players`. A moderator skip starts the game now. */
+  control: GameControl;
 }
 
 /**
@@ -46,7 +48,8 @@ export interface LobbyOptions {
 export async function runLobby(o: LobbyOptions): Promise<string[] | null> {
   const channel = o.interaction.channel as SendableChannels;
   const hostId = o.interaction.user.id;
-  const players = new Set<string>([hostId]);
+  const { players } = o.control;
+  players.add(hostId);
   const closesAt = Math.floor(Date.now() / 1000) + o.joinSeconds;
   const id = `${o.prefix}:${makeNonce()}`;
 
@@ -73,12 +76,14 @@ export async function runLobby(o: LobbyOptions): Promise<string[] | null> {
   if (!lobby) throw new Error('Lobby message missing from interaction response');
 
   const collector = lobby.createMessageComponentCollector({ componentType: ComponentType.Button, time: o.joinSeconds * 1000 });
+  const signal = o.control.step();
   const onAbort = () => collector.stop('aborted');
-  o.signal.addEventListener('abort', onAbort, { once: true });
+  signal.addEventListener('abort', onAbort, { once: true });
+  o.control.onRemove = () => void lobby.edit(lobbyCard(false)).catch(() => {});
 
   // Updating through each click's own interaction response keeps edits inside rate limits.
   collector.on('collect', async (btn) => {
-    if (!btn.customId.startsWith(`${id}:`)) return;
+    if (!btn.customId.startsWith(`${id}:`) || o.control.blocks(btn)) return;
     const action = btn.customId.slice(id.length + 1);
     const say = (content: string) => btn.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => {});
     if (action === 'start') {
@@ -98,10 +103,11 @@ export async function runLobby(o: LobbyOptions): Promise<string[] | null> {
   });
 
   await new Promise<void>((resolve) => collector.once('end', () => resolve()));
-  o.signal.removeEventListener('abort', onAbort);
+  signal.removeEventListener('abort', onAbort);
+  o.control.onRemove = null;
   await lobby.edit(lobbyCard(true)).catch(() => {});
 
-  if (o.signal.aborted) {
+  if (o.control.stopped) {
     await channel.send({ content: '🛑 The game was cancelled.' });
     return null;
   }
@@ -125,9 +131,10 @@ export interface PickRoundOptions {
   title: string;
   body: string;
   options: readonly PickOption[];
-  alive: ReadonlySet<string>;
+  /** Who may pick. Null lets anyone in the channel play. */
+  alive: Set<string> | null;
   seconds: number;
-  signal: AbortSignal;
+  control: GameControl;
   /** Small grey text under the round. */
   footer?: string;
 }
@@ -135,6 +142,8 @@ export interface PickRoundOptions {
 export interface PickRoundResult {
   msg: Message;
   picks: Map<string, number>;
+  /** A moderator skipped the round. */
+  skipped: boolean;
   /** Rebuilds the round's buttons (disabled), e.g. with counts, for the result card. */
   closedRow: (labels?: (i: number) => string, highlight?: (i: number) => ButtonStyle) => ReturnType<typeof ROW>;
 }
@@ -163,7 +172,7 @@ export async function pickRound(o: PickRoundOptions): Promise<PickRoundResult> {
   const openCard = (): Card => ({
     color: o.color,
     title: o.title,
-    body: `${o.body}\n\n⏱️ Closes <t:${closesAt}:R> · 🔒 **${picks.size}/${o.alive.size}** picked`,
+    body: `${o.body}\n\n⏱️ Closes <t:${closesAt}:R> · 🔒 **${picks.size}${o.alive ? `/${o.alive.size}` : ''}** picked`,
     footer: o.footer,
     rows: [row(false)],
   });
@@ -182,29 +191,42 @@ export async function pickRound(o: PickRoundOptions): Promise<PickRoundResult> {
   };
 
   const collector = msg.createMessageComponentCollector({ componentType: ComponentType.Button, time: o.seconds * 1000 });
+  const signal = o.control.step();
   const onAbort = () => collector.stop('aborted');
-  o.signal.addEventListener('abort', onAbort, { once: true });
+  if (signal.aborted) setImmediate(onAbort);
+  signal.addEventListener('abort', onAbort, { once: true });
+  const maybeClose = () => {
+    if (!o.alive || picks.size < o.alive.size) return false;
+    collector.stop('everyone');
+    return true;
+  };
+  o.control.onRemove = (userId) => {
+    o.alive?.delete(userId);
+    picks.delete(userId);
+    if (!maybeClose()) scheduleRefresh();
+  };
 
   collector.on('collect', async (btn) => {
-    if (!btn.customId.startsWith(`${id}:`)) return;
+    if (!btn.customId.startsWith(`${id}:`) || o.control.blocks(btn)) return;
     const choice = Number(btn.customId.slice(id.length + 1));
     if (!Number.isInteger(choice) || choice < 0 || choice >= o.options.length) return;
     const say = (content: string) => btn.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => {});
-    if (!o.alive.has(btn.user.id)) return void say("You're not in this round. Watch and join the next game!");
+    if (o.alive && !o.alive.has(btn.user.id)) return void say("You're not in this round. Watch and join the next game!");
     const before = picks.get(btn.user.id);
     picks.set(btn.user.id, choice);
+    o.control.players.add(btn.user.id);
     const label = o.options[choice]!.label;
     await say(before === undefined ? `🔒 You picked **${label}**. You can change it until the round closes.` : `🔁 Changed to **${label}**.`);
-    if (picks.size >= o.alive.size) collector.stop('everyone');
-    else scheduleRefresh();
+    if (!maybeClose()) scheduleRefresh();
   });
 
   await new Promise<void>((resolve) => collector.once('end', () => resolve()));
-  o.signal.removeEventListener('abort', onAbort);
+  signal.removeEventListener('abort', onAbort);
+  o.control.onRemove = null;
   closed = true;
   if (refresh) clearTimeout(refresh);
 
-  return { msg, picks, closedRow: (labels, highlight) => row(true, labels, highlight) };
+  return { msg, picks, skipped: o.control.skipped, closedRow: (labels, highlight) => row(true, labels, highlight) };
 }
 
 // ── Pure round logic (tested without Discord) ──────────────────────────────

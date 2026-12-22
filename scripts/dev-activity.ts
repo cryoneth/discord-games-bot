@@ -43,7 +43,7 @@ const wss = new WebSocketServer({ server, maxPayload: HUB_LIMITS.maxMessageBytes
 
 wss.on('connection', (ws, req) => {
   if (new URL(req.url ?? '/', 'http://x').pathname.replace(/^\/\.proxy/, '') !== '/ws') return ws.close();
-  const conn: HubConn = { send: (m: ServerMessage) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(m)) };
+  const conn: HubConn = { send: (m: ServerMessage) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(m)), close: () => ws.close() };
   let hub: Hub | null = null;
   let id = '';
   ws.on('message', (raw) => {
@@ -53,6 +53,7 @@ wss.on('connection', (ws, req) => {
       id = cleanText(msg.accessToken.slice(5), 32) || 'Player';
       hub = hubs.get(msg.instanceId) ?? new Hub(msg.instanceId, 'dev-guild', null, createGame);
       hubs.set(msg.instanceId, hub);
+      if (hub.isRemoved(id)) return ws.close();
       hub.join({ id, name: id, mod: /^mod/i.test(id) }, conn);
       return;
     }

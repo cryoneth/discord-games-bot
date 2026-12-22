@@ -20,6 +20,10 @@ export interface GameRoom {
   handle(userId: string, msg: { t: string } & Record<string, unknown>): void;
   /** Re-send everyone's state (e.g. the host changed). */
   refresh?(): void;
+  /** Skip the current turn or round. Returns false if there's nothing to skip. */
+  skip?(by: string): boolean;
+  /** A removed player (already disconnected with `leave`): drop their seat and score. */
+  forget?(userId: string): void;
   /** A moderator stopped the game (before `dispose`). Games that outlive the room clean up here. */
   stopByModerator?(): void;
   dispose(): void;
@@ -166,6 +170,12 @@ export abstract class BaseRoom<S extends Seat = Seat> implements GameRoom {
   }
 
   refresh(): void {
+    this.broadcastState();
+  }
+
+  forget(userId: string): void {
+    if (!this.players.delete(userId)) return;
+    this.order = this.order.filter((id) => id !== userId);
     this.broadcastState();
   }
 

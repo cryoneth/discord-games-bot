@@ -252,6 +252,27 @@ export class Room {
     this.broadcastState();
   }
 
+  /** Host or moderator: move on when someone isn't playing. */
+  skip(by: string): boolean {
+    if (this.idle) return false;
+    if (this.phase === 'drawing') {
+      this.system(`⏭️ ${by} skipped this drawing.`);
+      this.endTurn();
+    } else {
+      // Still choosing a word, or already looking at the answer: straight to the next turn.
+      if (this.phase === 'choosing') this.system(`⏭️ ${by} skipped ${this.players.get(this.drawerId ?? '')?.name ?? 'the drawer'}'s turn.`);
+      this.nextTurn();
+    }
+    return true;
+  }
+
+  forget(userId: string): void {
+    if (!this.players.delete(userId)) return;
+    this.order = this.order.filter((id) => id !== userId);
+    this.queue = this.queue.filter((id) => id !== userId);
+    this.broadcastState();
+  }
+
   dispose(): void {
     this.clearTimers();
     this.clearGameTimer();

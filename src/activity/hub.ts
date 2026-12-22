@@ -4,6 +4,8 @@ import type { Conn, GameRoom } from './base.js';
 /** A raw socket for the hub; game messages get wrapped before reaching it. */
 export interface HubConn {
   send(msg: ServerMessage): void;
+  /** Closes the connection (a removed player). */
+  close?(): void;
 }
 
 interface Member {
@@ -24,6 +26,8 @@ export type GameFactory = (game: GameId, hub: Hub) => GameRoom;
 export class Hub {
   private readonly members = new Map<string, Member>();
   private order: string[] = [];
+  /** Removed by a moderator: locked out until this session ends or they're let back in. */
+  private readonly removed = new Set<string>();
   private readonly wrapped = new Map<HubConn, Conn>();
   private game: GameId | null = null;
   private room: GameRoom | null = null;
@@ -54,6 +58,7 @@ export class Hub {
 
   /** Returns false if the activity is full. */
   join(user: { id: string; name: string; mod?: boolean }, raw: HubConn): boolean {
+    if (this.removed.has(user.id) && !user.mod) return false;
     let member = this.members.get(user.id);
     if (!member) {
       // Moderators can always get in, so they can deal with a full activity.
@@ -110,6 +115,16 @@ export class Hub {
         this.room?.refresh?.();
         this.notice(`${member.name} (moderator) is now the host.`);
         return;
+      case 'skip': {
+        if (!member.mod && this.hostId() !== userId) return;
+        if (!this.skip(member.name)) for (const c of member.conns) c.send({ t: 'notice', text: 'There’s nothing to skip right now.' });
+        return;
+      }
+      case 'kick':
+        if (!member.mod || typeof msg.id !== 'string' || msg.id === userId) return;
+        if (this.isMod(msg.id)) for (const c of member.conns) c.send({ t: 'notice', text: 'Moderators can’t be removed.' });
+        else this.kick(msg.id);
+        return;
       case 'g':
         if (!msg.m || typeof msg.m !== 'object' || typeof msg.m.t !== 'string') return;
         this.room?.handle(userId, msg.m);
@@ -120,6 +135,45 @@ export class Hub {
   /** Moderator stop from Discord (`/mod stop`): back to the game picker, nothing scored. */
   forceStop(text: string): void {
     this.toMenu(text, true);
+  }
+
+  /** Skips the current turn or round. False if there's nothing to skip. */
+  skip(by: string): boolean {
+    return !!this.room && !this.room.idle && (this.room.skip?.(by) ?? false);
+  }
+
+  /** Moderator: takes a player out of the session, score and all. False if they aren't here or are a moderator. */
+  kick(userId: string): boolean {
+    const target = this.members.get(userId);
+    if (!target || target.mod) return false;
+    this.removed.add(userId);
+    this.members.delete(userId);
+    this.order = this.order.filter((id) => id !== userId);
+    for (const raw of target.conns) {
+      const conn = this.wrapped.get(raw);
+      this.wrapped.delete(raw);
+      if (conn) this.room?.leave(userId, conn);
+      raw.send({ t: 'error', text: 'A moderator removed you from this session.', fatal: true });
+      raw.close?.();
+    }
+    this.room?.forget?.(userId);
+    this.broadcastHub();
+    this.room?.refresh?.();
+    this.notice(`${target.name} was removed by a moderator.`);
+    return true;
+  }
+
+  nameOf(userId: string): string | undefined {
+    return this.members.get(userId)?.name;
+  }
+
+  isRemoved(userId: string): boolean {
+    return this.removed.has(userId);
+  }
+
+  /** Lets a removed player open the Activity again. */
+  allow(userId: string): boolean {
+    return this.removed.delete(userId);
   }
 
   isMod(userId: string): boolean {

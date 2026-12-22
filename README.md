@@ -4,12 +4,19 @@ Privacy-focused party games that run entirely inside Discord, built to be safe f
 
 | Game | How it's played | Where |
 |---|---|---|
-| 🧠 **Trivia** | `/trivia start`: multiple-choice questions in 9 categories, answered with buttons, speed bonus, scoreboard | Chat |
+| 🧠 **Trivia** | `/trivia start`: multiple-choice questions in 13 categories, answered with buttons, speed bonus, scoreboard | Chat |
 | ⚔️ **Battle royale** | `/royale start`: players join with a button, the bot narrates rounds until one is left | Chat |
 | 🎯 **Last One Standing** | `/laststanding start`: up to 250 players. Each round everyone secretly calls a coin flip, card colour, die, number or trap door. Wrong calls and no-shows are out until one player is left | Chat |
 | 🐑 **Minority Wins** | `/minority start`: up to 250 players vote on a question with no right answer, and only the least popular answer survives. Ties keep everyone in, and the final two share the win | Chat |
 | 🔤 **Word guess** | `/wordguess start`: the channel shares a set of guesses to find a secret five-letter word, entered through a pop-up and checked against a dictionary | Chat |
 | 🕵️ **Who am I?** | `/whoami start`: the bot thinks of a famous person or fictional character and drops a hint every few seconds (what they do, when, where, facts, an emoji clue, then the shape of their name). Guess through a pop-up; fewer hints means more points, and typos are forgiven. Seven categories, including Crypto Twitter (founders, OGs and KOLs) | Chat |
+| 🔎 **Guess the Logo** | `/logo start`: a tiny detail of a logo that zooms out step by step, then shows its colour, category and the shape of the name. 172 logos: cars, apps, social media, crypto, gaming, food, fashion, media and more | Chat |
+| 🧩 **Emoji Quiz** | `/emojiquiz start`: work out the film, show, song, game, book, brand or saying from a row of emoji, with hints every few seconds | Chat |
+| 🔀 **Word Scramble** | `/scramble start`: put the letters back in order before anyone else. Letters are filled in as time runs out | Chat |
+| 📸 **More or Less** | `/followers start`: does the next celebrity have more or fewer Instagram followers? Right answers in a row score a bonus. Rounded counts from late 2026, kept in `src/games/data/followers.ts` | Chat |
+| 🧐 **Fact or Fake** | `/factorfake start`: spot which surprising statements are true, then see why | Chat |
+| 🎯 **Closest Wins** | `/closest start`: every answer is a number. Type an estimate; the three nearest score, with a bonus for hitting it exactly | Chat |
+| 🥔 **Hot Potato** | `/hotpotato start`: 2–25 players throw a potato with a hidden fuse around at random. Hold on longer for more points, but don't be holding it when it blows | Chat |
 | ❌ **Tic-tac-toe** | `/tictactoe @user`: challenge someone and play on a button grid | Chat |
 | 🔴 **Four in a row** | `/fourinarow @user`: drop discs into a 7×6 board until someone connects four | Chat |
 | ✂️ **Rock paper scissors** | `/rps @user` for best of 3 with hidden picks, or `/rps` for one round against the bot | Chat |
@@ -27,7 +34,7 @@ Privacy-focused party games that run entirely inside Discord, built to be safe f
 | 🚫 **Forbidden Words** | Two teams. The describer explains a word without five banned words, by voice or typed clues. Teammates guess, and the other team sees the card and buzzes slips. Typed clues are checked automatically. General and crypto/DeFi decks | Activity |
 | 🚦 **Mass Reaction** | Up to 100 players. The pad turns red, then green at a random moment. Tap too early, miss it, or be among the slowest (20/30/50%, host's choice) and you're out. Reaction time is measured on each player's screen, so lag doesn't count | Activity |
 | 🗺️ **Land Grab** | Up to 100 players. Everyone keeps moving across a shared map: leave your land to draw a trail, come back to claim the whole loop (even other players' land). Run over someone's trail to knock them out; your own trail or a head-on crash on open ground knocks you out too, and you come back small. The host picks whether the killer takes the knocked-out player's land or it's cleared, and the speed (normal, fast, super fast). The map edge just stops you until you turn. Most land when the clock runs out (2/3/5 min) wins. Optional bots for small groups. **Crazy mode** adds random events: bombs drop on red target zones (often on the leader's land) and blow away land and anyone caught in them, gift boxes hand out a square of land, and ghosts make your trail uncuttable for 8 seconds | Activity |
-| ⚡ **Quiz Arena** | Live multiple-choice quizzes with speed scoring and streaks. 15 built-in quizzes (crypto basics, perps, DeFi, scam spotting, FTX, crashes and hacks, slang, memes, Bitcoin history, pop culture, general knowledge, science, geography, tech), plus an in-app editor (with JSON import/export) so members can write quizzes for their server | Activity |
+| ⚡ **Quiz Arena** | Live multiple-choice quizzes with speed scoring and streaks. 27 built-in quizzes (gaming, food, music, movies and TV, sports, history, animals, brands, myths, the human body, words, internet culture, crypto basics, perps, DeFi, scam spotting, FTX, crashes and hacks, slang, memes, Bitcoin history, pop culture, general knowledge, science, geography, tech), plus an in-app editor (with JSON import/export) so members can write quizzes for their server | Activity |
 | ♟️ **Chess** | Clocked 1v1 games (1+0 up to 15+10) between people in the call, with spectating. Plus **arena tournaments for up to 50 players** that moderators schedule ahead of time, Lichess style: sign up early or late, get paired automatically while it runs, win 2 / draw 1, two wins in a row doubles your points, berserk for +1. Tournament players can be in different voice channels | Activity |
 | 📈 **Perp Arena** | Trading simulator with play money on a fictional token: long/short with leverage, liquidations, funding, fees, stop-loss/take-profit, a safe lending vault and a risky farm that can get exploited. Scripted market scenarios with news. Ends with a personal debrief of what went right or wrong | Activity |
 
@@ -67,6 +74,8 @@ These rules keep the boards fair:
 | Stop a running chat game | The person who started it, or a moderator |
 | End an Activity game early, switch games | The Activity host (the first person who joined), or a moderator |
 | `/mod games` (see every running game), `/mod stop` (stop everything in a channel, including a voice channel Activity), `/mod stop-all` | Moderators |
+| **Skip a round** nobody is playing: `/mod skip`, or **Skip** inside an Activity (the host can too). Works for drawings, questions, votes, puzzles, lobbies and pauses | Moderators |
+| **Take a player out** of the running games: `/mod remove player:@someone`, or ✕ next to their name in an Activity. They can't rejoin that session until it ends or `/mod let-back` | Moderators |
 | **Take control** of an Activity (become its host) or **Stop game** from inside it | Moderators |
 | `/server-data quizzes`: see every custom quiz and its author | **Manage Server** only (hidden from everyone else) |
 | Write and edit your own quizzes in Quiz Arena | Everyone |
@@ -87,7 +96,7 @@ Nobody can delete or change another member's scores, and members can't wipe the 
 
 If your server blocks slash commands for members, they can still play most games:
 
-- **Buttons don't need command permission.** A moderator starts `/trivia start`, `/royale start`, `/laststanding start`, `/minority start`, `/wordguess start`, `/whoami start` or `/wouldyourather`, and everyone joins and plays with buttons.
+- **Buttons don't need command permission.** A moderator starts `/trivia start`, `/royale start`, `/laststanding start`, `/minority start`, `/wordguess start`, `/whoami start`, `/logo start`, `/emojiquiz start`, `/scramble start`, `/followers start`, `/factorfake start`, `/closest start`, `/hotpotato start` or `/wouldyourather`, and everyone joins and plays with buttons.
 - **Activity games don't need commands either.** Members open them from the 🚀 **Activities** button in a voice channel. They only need the **Use Activities** permission there.
 - **The bot invites people in.** When the Activity opens, the bot posts an invite with a **Join** button in the text channel where `/play` was typed (or the server's system channel when it was started from the 🚀 Activities menu), so the whole server sees it. It updates as players join and the host picks a game, and says when the games have ended. It never posts in the voice channel's own chat, because that makes Discord desktop shrink the Activity for everyone playing. It needs **Send Messages** and **Embed Links** in that text channel.
 - **Duels and `/leaderboard` need commands**, so they're mod-only in this setup.

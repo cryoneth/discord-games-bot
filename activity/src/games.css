@@ -290,6 +290,9 @@ button.end-game[data-armed] { background: var(--bad); color: #fff; }
 .end-slot:empty { display: none; }
 .end-slot { display: flex; gap: 6px; }
 button.mod-btn { color: var(--warn); }
+button.kick-btn { flex: none; min-width: 26px; padding: 2px 7px; font-size: 12px; line-height: 1.4; background: transparent; color: var(--muted); border: 1px solid currentColor; border-radius: 8px; box-shadow: none; }
+button.kick-btn:hover { color: var(--bad); }
+button.kick-btn.armed { background: var(--bad); border-color: var(--bad); color: #fff; }
 button.sound-btn { padding: 5px 8px; line-height: 0; flex: none; }
 button.sound-btn .ico { width: 18px; height: 18px; }
 button.sound-btn.off { opacity: .6; }

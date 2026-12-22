@@ -31,7 +31,14 @@ export type GameId =
   | 'minority'
   | 'massreaction'
   | 'chess'
-  | 'landgrab';
+  | 'landgrab'
+  | 'logo'
+  | 'emojiquiz'
+  | 'scramble'
+  | 'followers'
+  | 'factorfake'
+  | 'closest'
+  | 'hotpotato';
 
 export interface QuizRow {
   id: string;

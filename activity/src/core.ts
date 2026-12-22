@@ -138,6 +138,10 @@ export interface PlayerRow {
   cls?: string;
 }
 
+/** Extra control at the end of a player's row (the moderator's Remove button), set by the hub. */
+let playerAction: ((row: PlayerRow) => Node | null) | null = null;
+export const setPlayerAction = (fn: typeof playerAction) => void (playerAction = fn);
+
 export function renderPlayers(list: HTMLElement, rows: PlayerRow[], me: string, ranked: boolean) {
   list.replaceChildren(
     ...rows.map((p, i) => {
@@ -155,6 +159,7 @@ export function renderPlayers(list: HTMLElement, rows: PlayerRow[], me: string, 
           status && el('span', { className: 'status' }, ...rich(status)),
         ),
         p.score !== undefined && el('span', { className: 'score', textContent: p.score }),
+        playerAction?.(p),
       );
     }),
   );
