@@ -1,4 +1,4 @@
-import { PermissionFlagsBits, type ChatInputCommandInteraction, type Client } from 'discord.js';
+import { PermissionFlagsBits, type ButtonInteraction, type ChatInputCommandInteraction, type Client } from 'discord.js';
 
 let modRoles = new Set<string>();
 
@@ -8,7 +8,7 @@ export function setModRoles(ids: readonly string[]): void {
 }
 
 /** Moderators: anyone with Manage Server, or one of the configured mod roles. */
-export function isModerator(interaction: ChatInputCommandInteraction): boolean {
+export function isModerator(interaction: ChatInputCommandInteraction | ButtonInteraction): boolean {
   if (!interaction.inGuild()) return false;
   if (interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) return true;
   const roles = interaction.member.roles;

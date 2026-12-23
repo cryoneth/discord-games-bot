@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
-import { Client } from 'discord.js';
+import { Client, PermissionFlagsBits, PermissionsBitField } from 'discord.js';
 import { commands } from '../src/commands/index.js';
-import { MUSIC_NOT_SET_UP, handleMusic, handleMusicButton, isMusicButton, musicCommand } from '../src/commands/music.js';
+import { MUSIC_MOD_ONLY, MUSIC_NOT_SET_UP, handleMusic, handleMusicButton, isMusicButton, musicCommand } from '../src/commands/music.js';
 import { loadConfig } from '../src/config.js';
 import {
   LeaveTimers,
@@ -20,6 +20,7 @@ import {
   type QueueTrack,
 } from '../src/music/logic.js';
 import { MusicService, OFFLINE } from '../src/music/service.js';
+import { setModRoles } from '../src/moderation.js';
 
 const off = { spotify: false, appleMusic: false };
 
@@ -155,6 +156,9 @@ function fakeInteraction(extra: Record<string, unknown> = {}) {
     guildId: 'g',
     channelId: 'c',
     user: { id: 'u' },
+    inGuild: () => true,
+    memberPermissions: new PermissionsBitField(),
+    member: { roles: [] as string[] },
     replied: false,
     deferred: false,
     options: { getSubcommand: () => 'play', getString: () => 'a song', getInteger: () => null },
@@ -188,7 +192,65 @@ test('music: fails soft when music is off or Lavalink is unreachable', async () 
 
   assert.ok(isMusicButton('music:skip'));
   assert.ok(!isMusicButton('event:join'));
-  const button = fakeInteraction({ customId: 'music:skip' });
+  const button = fakeInteraction({ customId: 'music:skip', memberPermissions: new PermissionsBitField(PermissionFlagsBits.ManageGuild) });
   await handleMusicButton(button as never, service);
   assert.equal(button.replies[0]?.content, OFFLINE);
+});
+
+test('music: everyone can queue, only moderators can control playback', async () => {
+  const calls: string[] = [];
+  const done = (name: string) => async () => {
+    calls.push(name);
+    return { content: name, ephemeral: false };
+  };
+  const service = {
+    available: true,
+    play: done('play'),
+    skip: done('skip'),
+    stop: done('stop'),
+    setPaused: done('setPaused'),
+    setVolume: done('setVolume'),
+    setLoop: done('setLoop'),
+    shuffle: done('shuffle'),
+    queue: () => ({ content: 'queue', ephemeral: true }),
+    nowPlaying: () => ({ content: 'nowplaying', ephemeral: true }),
+    button: async (_c: unknown, which: string) => {
+      calls.push(`button:${which}`);
+      return { card: null, reply: { content: which, ephemeral: false } };
+    },
+  } as unknown as MusicService;
+  const run = async (sub: string, extra: Record<string, unknown> = {}) => {
+    const i = fakeInteraction({
+      options: { getSubcommand: () => sub, getString: () => 'off', getInteger: () => 50 },
+      deferReply: async () => {},
+      ...extra,
+    });
+    await handleMusic(i as never, service);
+    return i.replies[0]?.content;
+  };
+  const press = async (which: string, extra: Record<string, unknown> = {}) => {
+    const i = fakeInteraction({ customId: `music:${which}`, ...extra });
+    await handleMusicButton(i as never, service);
+    return i.replies[0]?.content;
+  };
+  const controls = ['skip', 'stop', 'pause', 'resume', 'volume', 'loop', 'shuffle'];
+  const buttons = ['toggle', 'skip', 'stop', 'loop'];
+
+  for (const sub of controls) assert.equal(await run(sub), MUSIC_MOD_ONLY, sub);
+  for (const b of buttons) assert.equal(await press(b), MUSIC_MOD_ONLY, b);
+  assert.deepEqual(calls, [], 'nothing reached the player');
+
+  for (const sub of ['play', 'queue', 'nowplaying']) assert.equal(await run(sub), sub);
+
+  const manager = { memberPermissions: new PermissionsBitField(PermissionFlagsBits.ManageGuild) };
+  for (const sub of controls) assert.notEqual(await run(sub, manager), MUSIC_MOD_ONLY, sub);
+  for (const b of buttons) assert.notEqual(await press(b, manager), MUSIC_MOD_ONLY, b);
+  assert.equal(calls.length, 1 + controls.length + buttons.length);
+
+  setModRoles(['mod']);
+  try {
+    assert.equal(await run('skip', { member: { roles: ['mod'] } }), 'skip', 'mod roles count too');
+  } finally {
+    setModRoles([]);
+  }
 });

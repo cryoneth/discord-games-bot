@@ -228,7 +228,7 @@ export class MusicService {
 
     let player = this.manager.getPlayer(c.guildId);
     if (player?.connected && player.voiceChannelId !== c.voiceChannelId) {
-      return say(`I'm already playing in <#${player.voiceChannelId}>. Join that channel, or someone there can \`/music stop\` first.`, true);
+      return say(`I'm already playing in <#${player.voiceChannelId}>. Join that channel to add songs, or ask a moderator to stop it first.`, true);
     }
     if (!player) {
       const problem = canJoin(c.voiceChannelId);
@@ -264,7 +264,7 @@ export class MusicService {
         return say(res.loadType === 'error' ? `I couldn't load that.${hint(why)}` : `Nothing found for **${escapeTitle(input)}**.`, true);
       }
       const room = MAX_QUEUE - player.queue.tracks.length;
-      if (room <= 0) return say(`The queue is full (${MAX_QUEUE} songs). Skip some or wait.`, true);
+      if (room <= 0) return say(`The queue is full (${MAX_QUEUE} songs). Try again after a few songs.`, true);
       const isList = res.loadType === 'playlist';
       const adding = isList ? res.tracks.slice(0, room) : [res.tracks[0]!];
       const wasPlaying = Boolean(player.queue.current);
@@ -314,7 +314,7 @@ export class MusicService {
   async stop(c: Caller): Promise<Reply> {
     const r = this.controllable(c);
     if ('reply' in r) return r.reply;
-    await r.player.destroy('stopped by a listener');
+    await r.player.destroy('stopped by a moderator');
     return say('⏹ Stopped, cleared the queue and left the voice channel.');
   }
 

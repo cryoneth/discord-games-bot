@@ -9,6 +9,7 @@ import {
 } from 'discord.js';
 import { MAX_QUERY, MAX_VOLUME, MIN_VOLUME, type LoopMode } from '../music/logic.js';
 import { MUSIC_BUTTON_PREFIX, OFFLINE, type Caller, type MusicButton, type MusicService, type Reply } from '../music/service.js';
+import { isModerator } from '../moderation.js';
 import { log } from '../util/log.js';
 
 // One command with subcommands: /play already opens the games Activity.
@@ -22,10 +23,10 @@ export const musicCommand = new SlashCommandBuilder()
       .setDescription('Play a song or playlist, or add it to the queue')
       .addStringOption((o) => o.setName('query').setDescription('Song name or link').setRequired(true).setMaxLength(MAX_QUERY)),
   )
-  .addSubcommand((s) => s.setName('skip').setDescription('Skip to the next song'))
-  .addSubcommand((s) => s.setName('pause').setDescription('Pause the music'))
-  .addSubcommand((s) => s.setName('resume').setDescription('Resume the music'))
-  .addSubcommand((s) => s.setName('stop').setDescription('Stop, clear the queue and leave the voice channel'))
+  .addSubcommand((s) => s.setName('skip').setDescription('Skip to the next song (moderators)'))
+  .addSubcommand((s) => s.setName('pause').setDescription('Pause the music (moderators)'))
+  .addSubcommand((s) => s.setName('resume').setDescription('Resume the music (moderators)'))
+  .addSubcommand((s) => s.setName('stop').setDescription('Stop, clear the queue and leave the voice channel (moderators)'))
   .addSubcommand((s) =>
     s
       .setName('queue')
@@ -36,13 +37,13 @@ export const musicCommand = new SlashCommandBuilder()
   .addSubcommand((s) =>
     s
       .setName('volume')
-      .setDescription('Set the volume')
+      .setDescription('Set the volume (moderators)')
       .addIntegerOption((o) => o.setName('level').setDescription(`${MIN_VOLUME}–${MAX_VOLUME}%`).setRequired(true).setMinValue(MIN_VOLUME).setMaxValue(MAX_VOLUME)),
   )
   .addSubcommand((s) =>
     s
       .setName('loop')
-      .setDescription('Loop this song or the whole queue')
+      .setDescription('Loop this song or the whole queue (moderators)')
       .addStringOption((o) =>
         o
           .setName('mode')
@@ -50,9 +51,13 @@ export const musicCommand = new SlashCommandBuilder()
           .addChoices({ name: 'Off', value: 'off' }, { name: 'This song', value: 'track' }, { name: 'The queue', value: 'queue' }),
       ),
   )
-  .addSubcommand((s) => s.setName('shuffle').setDescription('Shuffle the queue'));
+  .addSubcommand((s) => s.setName('shuffle').setDescription('Shuffle the queue (moderators)'));
 
 export const MUSIC_NOT_SET_UP = "🎵 Music isn't set up on this bot. The server admin can turn it on (see the README).";
+
+/** Everyone can add songs and look at the queue; anything that changes playback is for moderators. */
+const EVERYONE = new Set(['play', 'queue', 'nowplaying']);
+export const MUSIC_MOD_ONLY = '🔒 Only moderators can control the music. You can add songs with `/music play`.';
 
 function caller(i: ChatInputCommandInteraction | ButtonInteraction): Caller | null {
   if (!i.guild || !i.guildId) return null;
@@ -103,7 +108,9 @@ export async function handleMusic(interaction: ChatInputCommandInteraction, musi
   const c = caller(interaction);
   if (!c || !interaction.guild) return;
   const guild = interaction.guild;
-  switch (interaction.options.getSubcommand()) {
+  const sub = interaction.options.getSubcommand();
+  if (!EVERYONE.has(sub) && !isModerator(interaction)) return send(interaction, { content: MUSIC_MOD_ONLY, ephemeral: true });
+  switch (sub) {
     case 'play': {
       if (!music.available) return send(interaction, { content: OFFLINE, ephemeral: true });
       // Searching can take a few seconds.
@@ -141,13 +148,17 @@ export function isMusicButton(customId: string): boolean {
   return customId.startsWith(MUSIC_BUTTON_PREFIX);
 }
 
-/** ⏯ ⏭ ⏹ 🔁 on a now-playing card. Never throws. */
+/** ⏯ ⏭ ⏹ 🔁 on a now-playing card, moderators only. Never throws. */
 export async function handleMusicButton(interaction: ButtonInteraction, music: MusicService | null): Promise<void> {
   try {
     const which = interaction.customId.slice(MUSIC_BUTTON_PREFIX.length) as MusicButton;
     const c = caller(interaction);
     if (!music || !c || !BUTTONS.has(which)) {
       await interaction.reply({ content: music ? 'That button is out of date.' : MUSIC_NOT_SET_UP, flags: MessageFlags.Ephemeral });
+      return;
+    }
+    if (!isModerator(interaction)) {
+      await interaction.reply({ content: MUSIC_MOD_ONLY, flags: MessageFlags.Ephemeral });
       return;
     }
     const { card, reply } = await music.button(c, which);

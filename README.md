@@ -44,7 +44,7 @@ Privacy-focused party games that run entirely inside Discord, built to be safe f
 
 **Planned events and sign-ups.** Moderators can plan any game ahead of time: `/event create game:"Sketch Party" start:"2026-12-01 20:00" utc_offset:+1 voice_channel:#games`, or `game:"Anything"` for a general game night. The bot posts an announcement with **Register**, **Leave** and **Who's in** buttons and keeps the sign-up count on it up to date. Everyone signed up is reminded 15 minutes before and pinged when it starts, with how to join. Nobody else is ever pinged. Chess tournament announcements get the same buttons, so registering there joins the tournament. Members can also use `/event list`, `/event join` and `/event who`. Moderators can `/event edit`, `start-now` or `cancel` (signed-up members are told). Events are saved, so they survive restarts.
 
-**Music (optional).** `/music play` a song name or a YouTube, SoundCloud, Bandcamp, Twitch or Vimeo link (plus Spotify and Apple Music links if turned on) in your voice channel. Then `/music skip`, `pause`, `resume`, `stop`, `queue`, `nowplaying`, `volume`, `loop` and `shuffle`, or the ⏯ ⏭ ⏹ 🔁 buttons on the now-playing card. One queue per server, and only people in the bot's voice channel can control it. It leaves after a few minutes with nothing playing or nobody listening. It needs a Lavalink audio server next to the bot, which is off by default; see [Music](#music-optional) to turn it on.
+**Music (optional).** `/music play` a song name or a YouTube, SoundCloud, Bandcamp, Twitch or Vimeo link (plus Spotify and Apple Music links if turned on) in your voice channel, and `/music queue` or `nowplaying` to see what's on. Everyone can add songs; only moderators in the bot's voice channel can control playback, with `/music skip`, `pause`, `resume`, `stop`, `volume`, `loop` and `shuffle` or the ⏯ ⏭ ⏹ 🔁 buttons on the now-playing card. One queue per server. It leaves after a few minutes with nothing playing or nobody listening. It needs a Lavalink audio server next to the bot, which is off by default; see [Music](#music-optional) to turn it on.
 
 Also: `/menu` (an interactive guide: pick any game from a dropdown to see how it works, how many can play and how to start it), `/help` (every game and the house rules on one page), `/leaderboard`, `/privacy`, and `/server-data` for server managers.
 
@@ -70,7 +70,7 @@ These rules keep the boards fair:
 |---|---|
 | Start and play any game, `/menu`, `/help`, `/leaderboard`, `/privacy` | Everyone |
 | `/music play`, `/music queue`, `/music nowplaying` | Everyone |
-| Skip, pause, stop, volume, loop and shuffle the music (commands or buttons) | Anyone in the bot's voice channel |
+| Skip, pause, stop, volume, loop and shuffle the music (commands or buttons) | Moderators in the bot's voice channel |
 | Stop a running chat game | The person who started it, or a moderator |
 | End an Activity game early, switch games | The Activity host (the first person who joined), or a moderator |
 | `/mod games` (see every running game), `/mod stop` (stop everything in a channel, including a voice channel Activity), `/mod stop-all` | Moderators |
